@@ -33,7 +33,9 @@ opens. Quit the editor and you are back where you were.
 | ← (h) | close folder, or go to its parent | |
 | Tab / Shift+Tab | | next / previous file |
 | Enter | open the file in the editor | open the editor at the hit |
-| Ctrl+F, / | search | |
+| Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
+| Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
+| Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |
 | Alt+C, Alt+W, Alt+R | | match case, whole word, regex |
 | Ctrl+U, Ctrl+W | | clear the search, delete a word |
 | PgUp PgDn, Shift+J K, wheel | scroll the preview | scroll the preview |
@@ -44,18 +46,24 @@ opens. Quit the editor and you are back where you were.
 Case is smart when Alt+C is off: lowercase matches any case, a capital
 makes it exact, like ripgrep.
 
-### Ctrl+Shift+F
+### Ctrl+Shift keys
 
-Terminals send Ctrl+Shift+F the same as Ctrl+F, and some keep it for
-themselves (Alacritty's scrollback search). In Alacritty, make it reach the
-program:
+Terminals send Ctrl+Shift+letter the same as Ctrl+letter (the old control
+codes have no room for Shift), and tmux keeps Ctrl+B for itself. So csf
+also takes Ctrl+F, Alt+E and Alt+B, and the terminal can send those for the
+Ctrl+Shift keys. In Alacritty:
 
 ```toml
 [keyboard]
 bindings = [
-  { key = "F", mods = "Control|Shift", chars = "\u0006" },
+  { key = "F", mods = "Control|Shift", chars = "\u0006" },   # Ctrl+F
+  { key = "E", mods = "Control|Shift", chars = "\u001be" },  # Alt+E
+  { key = "B", mods = "Control|Shift", chars = "\u001bb" },  # Alt+B
 ]
 ```
+
+With the pane hidden, the arrows scroll the file (browse) or walk the hits
+(search).
 
 ### Colours
 

@@ -23,14 +23,18 @@ fn selected() -> Style {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let [main, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
+    app.main_area = main;
     if !app.sidebar {
+        app.divider_x = None;
         app.list_area = Rect::default();
         app.preview_area = main;
         draw_preview(f, app, main);
         draw_status(f, app, status);
         return;
     }
-    let [left, right] = Layout::horizontal([Constraint::Percentage(35), Constraint::Percentage(65)]).areas(main);
+    let pct = app.sidebar_pct;
+    let [left, right] = Layout::horizontal([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).areas(main);
+    app.divider_x = Some(left.x + left.width.saturating_sub(1));
     app.list_area = left;
     app.preview_area = right;
     let block = Block::new().borders(Borders::RIGHT).border_style(dim());
@@ -172,10 +176,11 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     let area = Rect { x: area.x + 1, width: area.width.saturating_sub(1), ..area };
     let [head, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
     app.preview_height = body.height as usize;
+    app.preview_top = body.y;
     app.sync_preview();
     let Some((path, focus)) = app.selected() else { return };
     let mut title = vec![Span::styled(app.rel(&path).into_owned(), Style::default().add_modifier(Modifier::BOLD))];
-    if let Some(l) = focus {
+    if let Some(l) = app.line_cursor.map(|c| c + 1).or(focus) {
         title.push(Span::styled(format!(":{l}"), dim()));
     }
     f.render_widget(Paragraph::new(Line::from(title)), head);
@@ -200,10 +205,23 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     let h = body.height as usize;
     let re = if app.mode == Mode::Search { app.query.regex() } else { None };
     let dark_focus = Style::default().bg(Color::Indexed(if crate::highlight::prefers_dark_cached() { 237 } else { 254 }));
-    // Clamp the scroll before colouring down to it.
+    // Clamp the scroll and the picked line before colouring down to them.
     let len = app.doc(&path, 0).lines.len();
-    app.preview_scroll = app.preview_scroll.min(len.saturating_sub(1));
+    let last = len.saturating_sub(1);
+    app.preview_scroll = app.preview_scroll.min(last);
+    if let Some(c) = app.line_cursor {
+        let c = c.min(last);
+        if app.follow_cursor {
+            follow(&mut app.preview_scroll, c, h);
+            app.line_cursor = Some(c);
+        } else {
+            // Scrolled: the picked line stays on screen.
+            app.line_cursor = Some(c.clamp(app.preview_scroll, (app.preview_scroll + h).saturating_sub(1).min(last)));
+        }
+    }
     let scroll = app.preview_scroll;
+    let picked = app.line_cursor;
+    let picked_style = Style::default().bg(Color::Indexed(if crate::highlight::prefers_dark_cached() { 24 } else { 153 }));
     let doc = app.doc(&path, scroll + h);
     if let Some(note) = &doc.note {
         f.render_widget(Paragraph::new(Line::styled(note.clone(), dim())), body);
@@ -215,10 +233,21 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
             let pieces = doc.pieces(i);
             let marks: Vec<(usize, usize)> =
                 re.as_ref().map(|r| r.find_iter(&doc.lines[i]).map(|m| (m.start(), m.end())).collect()).unwrap_or_default();
-            let mut spans = vec![Span::styled(format!("{:>width$} ", i + 1), dim())];
+            let gutter = if picked == Some(i) {
+                Span::styled(format!("{:>width$}▶", i + 1), Style::default().add_modifier(Modifier::BOLD))
+            } else {
+                Span::styled(format!("{:>width$} ", i + 1), dim())
+            };
+            let mut spans = vec![gutter];
             spans.extend(overlay(&pieces, &marks, mark()));
             let line = Line::from(spans);
-            if focus == Some(i + 1) { line.style(dark_focus) } else { line }
+            if picked == Some(i) {
+                line.style(picked_style)
+            } else if focus == Some(i + 1) {
+                line.style(dark_focus)
+            } else {
+                line
+            }
         })
         .collect();
     f.render_widget(Paragraph::new(lines), body);
@@ -228,11 +257,15 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let line = if let Some(m) = &app.message {
         Line::styled(m.clone(), Style::default().fg(Color::Red))
     } else {
-        let hints = match (app.mode, app.sidebar) {
-            (Mode::Browse, true) => "↑↓ move  → open  ← close  Enter edit  Ctrl+Shift+F search  Ctrl+Shift+B hide pane  PgUp/PgDn scroll  . hidden  q quit",
-            (Mode::Search, true) => "↑↓ hits  Tab next file  Enter edit  Alt+C case  Alt+W word  Alt+R regex  Ctrl+Shift+E tree  Ctrl+Shift+B hide pane",
+        let hints = if app.line_cursor.is_some() {
+            "↑↓ pick line  Enter edit at this line  ← back  Shift+↑↓ scroll  click a line to pick it"
+        } else {
+            match (app.mode, app.sidebar) {
+            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+B pane  q quit",
+            (Mode::Search, true) => "↑↓ hits  → into file  Tab next file  Enter edit  Alt+C case  Alt+W word  Alt+R regex  Ctrl+Shift+E tree  Ctrl+Shift+B pane",
             (Mode::Browse, false) => "↑↓ scroll  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
             (Mode::Search, false) => "↑↓ hits  Tab next file  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
+            }
         };
         Line::styled(hints, dim())
     };

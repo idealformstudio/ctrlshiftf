@@ -37,6 +37,9 @@ pub struct App {
     pub mode: Mode,
     /// The left pane (tree or search); Ctrl+B hides it for a full-width file.
     pub sidebar: bool,
+    /// Its width in percent; Alt+Left/Right or dragging the divider.
+    pub sidebar_pct: u16,
+    dragging: bool,
     pub tree: Tree,
     pub tree_cursor: usize,
     pub tree_offset: usize,
@@ -57,6 +60,11 @@ pub struct App {
     pub colours: Colours,
     cache: Vec<(PathBuf, Doc)>,
     pub preview_scroll: usize,
+    /// A line picked in the preview (0-based): Enter opens the editor there.
+    pub line_cursor: Option<usize>,
+    /// The last move was the cursor's (scroll follows it), not a scroll
+    /// (the cursor stays in view).
+    pub follow_cursor: bool,
     /// What the preview showed last; a new selection resets its scroll.
     pub preview_key: Option<(PathBuf, Option<usize>)>,
 
@@ -65,6 +73,9 @@ pub struct App {
     pub list_top: u16,
     pub preview_area: Rect,
     pub preview_height: usize,
+    pub preview_top: u16,
+    pub main_area: Rect,
+    pub divider_x: Option<u16>,
 
     pub message: Option<String>,
 }
@@ -76,6 +87,8 @@ impl App {
             root,
             mode: Mode::Browse,
             sidebar: true,
+            sidebar_pct: 30,
+            dragging: false,
             tree_cursor: 0,
             tree_offset: 0,
             query: Query::default(),
@@ -92,11 +105,16 @@ impl App {
             colours: Colours::new(dark),
             cache: vec![],
             preview_scroll: 0,
+            line_cursor: None,
+            follow_cursor: false,
             preview_key: None,
             list_area: Rect::default(),
             list_top: 0,
             preview_area: Rect::default(),
             preview_height: 0,
+            preview_top: 0,
+            main_area: Rect::default(),
+            divider_x: None,
             message: None,
         }
     }
@@ -195,6 +213,7 @@ impl App {
                 None => 0,
             };
             self.preview_key = key;
+            self.line_cursor = None;
         }
     }
 
@@ -227,6 +246,20 @@ impl App {
             self.start_search(None);
             return Action::None;
         }
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        if alt && matches!(k.code, KeyCode::Left | KeyCode::Right) {
+            let by: i16 = if k.code == KeyCode::Left { -5 } else { 5 };
+            self.sidebar_pct = (self.sidebar_pct as i16 + by).clamp(15, 70) as u16;
+            return Action::None;
+        }
+        if shift && matches!(k.code, KeyCode::Up | KeyCode::Down) {
+            return self.scroll_preview(if k.code == KeyCode::Up { -1 } else { 1 });
+        }
+        if self.line_cursor.is_some() {
+            if let Some(action) = self.cursor_key(k) {
+                return action;
+            }
+        }
         // Preview scrolling works the same in both modes.
         let page = self.preview_height.saturating_sub(2).max(1);
         match k.code {
@@ -240,14 +273,64 @@ impl App {
         }
     }
 
+    /// Keys while a line in the preview is picked. None: not handled here.
+    fn cursor_key(&mut self, k: KeyEvent) -> Option<Action> {
+        let browse = self.mode == Mode::Browse;
+        let page = self.preview_height.saturating_sub(2).max(1) as isize;
+        match k.code {
+            KeyCode::Up => self.move_line(-1),
+            KeyCode::Down => self.move_line(1),
+            KeyCode::Char('k') if browse => self.move_line(-1),
+            KeyCode::Char('j') if browse => self.move_line(1),
+            KeyCode::PageUp => self.move_line(-page),
+            KeyCode::PageDown => self.move_line(page),
+            KeyCode::Home => self.move_line(-(isize::MAX / 2)),
+            KeyCode::End => self.move_line(isize::MAX / 2),
+            KeyCode::Left | KeyCode::Esc => self.line_cursor = None,
+            KeyCode::Char('h') if browse => self.line_cursor = None,
+            KeyCode::Enter => {
+                let (path, _) = self.selected()?;
+                let line = self.line_cursor? + 1;
+                let pattern = (!browse).then(|| self.query.pattern());
+                return Some(Action::Open(Target { path, line, pattern }));
+            }
+            // Typing goes back to the search box.
+            _ => return None,
+        }
+        Some(Action::None)
+    }
+
+    fn move_line(&mut self, by: isize) {
+        if let Some(c) = self.line_cursor.as_mut() {
+            *c = c.saturating_add_signed(by);
+            self.follow_cursor = true;
+        }
+    }
+
+    /// Pick a line in the preview: the top one on screen, or the hit's.
+    fn enter_preview(&mut self) {
+        let line = match self.selected() {
+            Some((p, Some(hit))) if !p.is_dir() => hit - 1,
+            Some((p, None)) if !p.is_dir() => self.preview_scroll,
+            _ => return,
+        };
+        self.line_cursor = Some(line);
+        self.follow_cursor = true;
+    }
+
     fn browse_key(&mut self, k: KeyEvent, ctrl: bool) -> Action {
         let n = self.tree.entries.len();
         // With the pane hidden, the arrows move through the file instead.
         if !self.sidebar {
             match k.code {
-                KeyCode::Up | KeyCode::Char('k') => return self.scroll_preview(-1),
-                KeyCode::Down | KeyCode::Char('j') => return self.scroll_preview(1),
-                KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l' | '.' | '/') => return Action::None,
+                KeyCode::Up | KeyCode::Down | KeyCode::Right | KeyCode::Char('k' | 'j' | 'l') => {
+                    self.enter_preview();
+                    if let Some(a) = self.cursor_key(k) {
+                        return a;
+                    }
+                    return Action::None;
+                }
+                KeyCode::Left | KeyCode::Char('h' | '.' | '/') => return Action::None,
                 _ => {}
             }
         }
@@ -264,8 +347,13 @@ impl App {
             KeyCode::Char('u') if ctrl => return self.scroll_preview(-(self.preview_height as isize) / 2),
             KeyCode::Right | KeyCode::Char('l') => {
                 let i = self.tree_cursor;
-                if !self.tree.expand(i) && self.tree.entries.get(i).is_some_and(|e| e.dir && e.expanded) {
-                    self.tree_cursor = (i + 1).min(self.tree.entries.len() - 1);
+                match self.tree.entries.get(i) {
+                    Some(e) if !e.dir => self.enter_preview(),
+                    Some(e) if e.expanded => self.tree_cursor = (i + 1).min(self.tree.entries.len() - 1),
+                    Some(_) => {
+                        self.tree.expand(i);
+                    }
+                    None => {}
                 }
             }
             KeyCode::Left | KeyCode::Char('h') => {
@@ -307,6 +395,7 @@ impl App {
             return Action::None;
         }
         match k.code {
+            KeyCode::Right => self.enter_preview(),
             KeyCode::Esc => {
                 self.leave_search();
                 self.sidebar = true;
@@ -393,6 +482,7 @@ impl App {
 
     fn scroll_preview(&mut self, by: isize) -> Action {
         self.preview_scroll = self.preview_scroll.saturating_add_signed(by);
+        self.follow_cursor = false;
         Action::None
     }
 
@@ -402,7 +492,22 @@ impl App {
         let at = Position { x: m.column, y: m.row };
         let in_preview = self.preview_area.contains(at);
         let in_list = self.list_area.contains(at);
+        let on_divider = self.divider_x == Some(m.column) && self.main_area.contains(at);
         match m.kind {
+            MouseEventKind::Down(MouseButton::Left) if on_divider => self.dragging = true,
+            MouseEventKind::Drag(MouseButton::Left) if self.dragging => {
+                let w = self.main_area.width.max(1) as u32;
+                let x = m.column.saturating_sub(self.main_area.x) as u32 + 1;
+                self.sidebar_pct = ((x * 100 / w) as u16).clamp(15, 70);
+            }
+            MouseEventKind::Up(MouseButton::Left) if self.dragging => self.dragging = false,
+            MouseEventKind::Down(MouseButton::Left) if in_preview && m.row >= self.preview_top => {
+                let line = self.preview_scroll + (m.row - self.preview_top) as usize;
+                if self.selected().is_some_and(|(p, _)| !p.is_dir()) {
+                    self.line_cursor = Some(line);
+                    self.follow_cursor = true;
+                }
+            }
             MouseEventKind::ScrollDown if in_preview => return self.scroll_preview(3),
             MouseEventKind::ScrollUp if in_preview => return self.scroll_preview(-3),
             MouseEventKind::ScrollDown if in_list => self.scroll_list(3),
@@ -519,9 +624,30 @@ mod tests {
         assert!(!app.sidebar);
         app.key(key(KeyCode::Down));
         assert_eq!(app.tree_cursor, 0, "the tree stays put");
-        assert_eq!(app.preview_scroll, 1, "the file scrolls");
+        assert_eq!(app.line_cursor, Some(1), "the arrows move through the file");
         app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT));
         assert!(app.sidebar, "Alt+B works too, for tmux");
+    }
+
+    #[test]
+    fn right_picks_a_line_and_enter_opens_there() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.sql"), "1\n2\n3\n4\n").unwrap();
+        let mut app = App::new(d.path().to_path_buf(), true);
+        app.key(key(KeyCode::Right));
+        assert_eq!(app.line_cursor, Some(0));
+        app.key(key(KeyCode::Down));
+        app.key(key(KeyCode::Down));
+        match app.key(key(KeyCode::Enter)) {
+            Action::Open(t) => assert_eq!((t.line, t.pattern), (3, None)),
+            _ => panic!("expected Open"),
+        }
+        app.key(key(KeyCode::Left));
+        assert_eq!(app.line_cursor, None, "left goes back to the tree");
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+        assert_eq!(app.preview_scroll, 1, "shift+down scrolls");
+        app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT));
+        assert_eq!(app.sidebar_pct, 25);
     }
 
     #[test]

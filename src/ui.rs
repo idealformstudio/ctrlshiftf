@@ -261,7 +261,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             "↑↓ pick line  Enter edit at this line  ← back  Shift+↑↓ scroll  click a line to pick it"
         } else {
             match (app.mode, app.sidebar) {
-            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+B pane  q quit",
+            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+B pane  Ctrl+Shift+G gg  q quit",
             (Mode::Search, true) => "↑↓ hits  → into file  Tab next file  Enter edit  Alt+C case  Alt+W word  Alt+R regex  Ctrl+Shift+E tree  Ctrl+Shift+B pane",
             (Mode::Browse, false) => "↑↓ scroll  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
             (Mode::Search, false) => "↑↓ hits  Tab next file  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",

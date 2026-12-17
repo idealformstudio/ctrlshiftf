@@ -7,6 +7,7 @@ mod ui;
 
 use std::io::{Stdout, stdout};
 use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -119,6 +120,22 @@ fn run(terminal: &mut Term, app: &mut app::App, enhanced: bool) -> Result<()> {
                 if let Err(e) = with_terminal_released(terminal, enhanced, || editor::open(&target))? {
                     app.message = Some(format!("{e:#}"));
                 }
+                app.forget_files();
+            }
+            app::Action::Git => {
+                let root = app.root.clone();
+                let status = with_terminal_released(terminal, enhanced, || {
+                    Command::new("gg").current_dir(&root).env("GG_FROM_CSF", "1").status()
+                })?;
+                // gg says which pane to come back to: 3 tree, 4 search.
+                match status.map(|s| s.code()) {
+                    Err(_) => app.message = Some("gg is not installed: cargo install gitgraphd".into()),
+                    Ok(Some(3)) => app.show_tree(),
+                    Ok(Some(4)) => app.show_search(),
+                    Ok(Some(0)) | Ok(None) => {}
+                    Ok(Some(_)) => app.message = Some("gg could not open here (not a git repository?)".into()),
+                }
+                app.forget_files();
             }
         }
     }

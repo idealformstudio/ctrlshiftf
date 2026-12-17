@@ -18,6 +18,8 @@ pub enum Action {
     None,
     Quit,
     Open(Target),
+    /// Open gg (gitgraphd) on this folder.
+    Git,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -235,16 +237,16 @@ impl App {
             return Action::None;
         }
         if (ctrl || alt) && matches!(k.code, KeyCode::Char('e' | 'E')) {
-            if self.mode == Mode::Search {
-                self.leave_search();
-            }
-            self.sidebar = true;
+            self.show_tree();
             return Action::None;
         }
         if ctrl && matches!(k.code, KeyCode::Char('f' | 'F')) {
-            self.sidebar = true;
-            self.start_search(None);
+            self.show_search();
             return Action::None;
+        }
+        // Ctrl+Shift+G, source control: gg. Back to it if it started csf.
+        if (ctrl || alt) && matches!(k.code, KeyCode::Char('g' | 'G')) {
+            return if std::env::var_os("CSF_FROM_GG").is_some() { Action::Quit } else { Action::Git };
         }
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         if alt && matches!(k.code, KeyCode::Left | KeyCode::Right) {
@@ -305,6 +307,23 @@ impl App {
             *c = c.saturating_add_signed(by);
             self.follow_cursor = true;
         }
+    }
+
+    pub fn show_tree(&mut self) {
+        if self.mode == Mode::Search {
+            self.leave_search();
+        }
+        self.sidebar = true;
+    }
+
+    pub fn show_search(&mut self) {
+        self.sidebar = true;
+        self.start_search(None);
+    }
+
+    /// Files may have changed (an editor, a checkout in gg): read them again.
+    pub fn forget_files(&mut self) {
+        self.cache.clear();
     }
 
     /// Pick a line in the preview: the top one on screen, or the hit's.

@@ -36,6 +36,7 @@ opens. Quit the editor and you are back where you were.
 | Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
 | Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |
+| Ctrl+Shift+G (Alt+G) | [gg](https://github.com/lsp1138/gitgraphd) on this folder | same |
 | Alt+C, Alt+W, Alt+R | | match case, whole word, regex |
 | Ctrl+U, Ctrl+W | | clear the search, delete a word |
 | PgUp PgDn, Shift+J K, wheel | scroll the preview | scroll the preview |
@@ -59,6 +60,7 @@ bindings = [
   { key = "F", mods = "Control|Shift", chars = "\u0006" },   # Ctrl+F
   { key = "E", mods = "Control|Shift", chars = "\u001be" },  # Alt+E
   { key = "B", mods = "Control|Shift", chars = "\u001bb" },  # Alt+B
+  { key = "G", mods = "Control|Shift", chars = "\u001bg" },  # Alt+G
 ]
 ```
 

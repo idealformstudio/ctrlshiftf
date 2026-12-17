@@ -1,0 +1,231 @@
+//! Two panes and a status line. Left: the tree, or the search box with its
+//! results grouped by file. Right: the selected file.
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Paragraph};
+
+use crate::app::{App, Mode, Row};
+use crate::highlight::overlay;
+use crate::tree;
+
+fn dim() -> Style {
+    Style::default().add_modifier(Modifier::DIM)
+}
+fn mark() -> Style {
+    Style::default().bg(Color::Yellow).fg(Color::Black)
+}
+fn selected() -> Style {
+    Style::default().add_modifier(Modifier::REVERSED)
+}
+
+pub fn draw(f: &mut Frame, app: &mut App) {
+    let [main, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
+    let [left, right] = Layout::horizontal([Constraint::Percentage(35), Constraint::Percentage(65)]).areas(main);
+    app.list_area = left;
+    app.preview_area = right;
+    let block = Block::new().borders(Borders::RIGHT).border_style(dim());
+    let inner = block.inner(left);
+    f.render_widget(block, left);
+    match app.mode {
+        Mode::Browse => draw_tree(f, app, inner),
+        Mode::Search => draw_search(f, app, inner),
+    }
+    draw_preview(f, app, right);
+    draw_status(f, app, status);
+}
+
+/// First row to draw so that `cursor` stays on screen.
+fn follow(offset: &mut usize, cursor: usize, height: usize) {
+    if cursor < *offset {
+        *offset = cursor;
+    } else if height > 0 && cursor >= *offset + height {
+        *offset = cursor + 1 - height;
+    }
+}
+
+fn home_relative(app: &App) -> String {
+    let root = app.root.display().to_string();
+    match std::env::var("HOME") {
+        Ok(h) if root.starts_with(&h) => format!("~{}", &root[h.len()..]),
+        _ => root,
+    }
+}
+
+fn draw_tree(f: &mut Frame, app: &mut App, area: Rect) {
+    let [head, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    f.render_widget(Paragraph::new(Line::styled(home_relative(app), dim().add_modifier(Modifier::BOLD))), head);
+    app.list_top = list.y;
+    let h = list.height as usize;
+    follow(&mut app.tree_offset, app.tree_cursor, h);
+    let lines: Vec<Line> = app
+        .tree
+        .entries
+        .iter()
+        .enumerate()
+        .skip(app.tree_offset)
+        .take(h)
+        .map(|(i, e)| {
+            let indent = "  ".repeat(e.depth);
+            let (marker, style) = if e.dir {
+                (if e.expanded { "▾ " } else { "▸ " }, Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD))
+            } else {
+                ("  ", Style::default())
+            };
+            let line = Line::from(vec![Span::raw(indent), Span::styled(marker, dim()), Span::styled(e.name.clone(), style)]);
+            if i == app.tree_cursor { line.style(selected()) } else { line }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), list);
+}
+
+fn toggle(label: &str, on: bool) -> Span<'static> {
+    if on {
+        Span::styled(format!(" {label} "), selected())
+    } else {
+        Span::styled(format!(" {label} "), dim())
+    }
+}
+
+fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
+    let [input, info, list] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    let q = &app.query;
+    let toggles = vec![toggle("Aa", q.case), toggle("ab", q.word), toggle(".*", q.regex)];
+    let tw: u16 = 12;
+    let [qa, ta] = Layout::horizontal([Constraint::Min(1), Constraint::Length(tw)]).areas(input);
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled("search ", dim()),
+            Span::styled(q.text.clone(), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled("▏", Style::default().fg(Color::Blue)),
+        ])),
+        qa,
+    );
+    f.render_widget(Paragraph::new(Line::from(toggles)), ta);
+
+    let files = app.results.len();
+    let stats = if let Some(e) = &app.search_error {
+        Line::styled(e.lines().last().unwrap_or(e).to_string(), Style::default().fg(Color::Red))
+    } else if q.text.is_empty() {
+        Line::styled("type to search the files", dim())
+    } else {
+        let mut s = format!("{} hits in {} files", app.hit_count, files);
+        if app.searching {
+            s.push_str(", searching…");
+        } else if app.truncated {
+            s.push_str(", stopped at the limit");
+        } else if app.hit_count == 0 {
+            s = "no hits".into();
+        }
+        Line::styled(s, dim())
+    };
+    f.render_widget(Paragraph::new(stats), info);
+
+    app.list_top = list.y;
+    let h = list.height as usize;
+    follow(&mut app.res_offset, app.res_cursor, h);
+    // Keep the file heading in view when its first hit is selected.
+    if app.res_offset == app.res_cursor && app.res_cursor > 0 {
+        app.res_offset -= 1;
+    }
+    let re = q.regex();
+    let lines: Vec<Line> = app
+        .rows
+        .iter()
+        .enumerate()
+        .skip(app.res_offset)
+        .take(h)
+        .map(|(i, row)| match *row {
+            Row::File(fi) => {
+                let r = &app.results[fi];
+                Line::from(vec![
+                    Span::styled(app.rel(&r.path).into_owned(), Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD)),
+                    Span::styled(format!("  {}", r.hits.len()), dim()),
+                ])
+            }
+            Row::Hit(fi, hi) => {
+                let hit = &app.results[fi].hits[hi];
+                let text = hit.text.trim_start();
+                let marks: Vec<(usize, usize)> =
+                    re.as_ref().map(|r| r.find_iter(text).map(|m| (m.start(), m.end())).collect()).unwrap_or_default();
+                let mut spans = vec![Span::styled(format!("{:>5}  ", hit.line), dim())];
+                spans.extend(overlay(&[(Style::default(), text)], &marks, mark()));
+                let line = Line::from(spans);
+                if i == app.res_cursor { line.style(selected()) } else { line }
+            }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), list);
+}
+
+fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
+    let area = Rect { x: area.x + 1, width: area.width.saturating_sub(1), ..area };
+    let [head, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    app.preview_height = body.height as usize;
+    app.sync_preview();
+    let Some((path, focus)) = app.selected() else { return };
+    let mut title = vec![Span::styled(app.rel(&path).into_owned(), Style::default().add_modifier(Modifier::BOLD))];
+    if let Some(l) = focus {
+        title.push(Span::styled(format!(":{l}"), dim()));
+    }
+    f.render_widget(Paragraph::new(Line::from(title)), head);
+
+    if path.is_dir() {
+        let kids = tree::children(&path, 0, app.tree.hidden);
+        let lines: Vec<Line> = kids
+            .iter()
+            .take(body.height as usize)
+            .map(|e| {
+                if e.dir {
+                    Line::styled(format!("{}/", e.name), Style::default().fg(Color::Blue))
+                } else {
+                    Line::raw(e.name.clone())
+                }
+            })
+            .collect();
+        f.render_widget(Paragraph::new(lines), body);
+        return;
+    }
+
+    let h = body.height as usize;
+    let re = if app.mode == Mode::Search { app.query.regex() } else { None };
+    let dark_focus = Style::default().bg(Color::Indexed(if crate::highlight::prefers_dark_cached() { 237 } else { 254 }));
+    // Clamp the scroll before colouring down to it.
+    let len = app.doc(&path, 0).lines.len();
+    app.preview_scroll = app.preview_scroll.min(len.saturating_sub(1));
+    let scroll = app.preview_scroll;
+    let doc = app.doc(&path, scroll + h);
+    if let Some(note) = &doc.note {
+        f.render_widget(Paragraph::new(Line::styled(note.clone(), dim())), body);
+        return;
+    }
+    let width = doc.lines.len().to_string().len().max(3);
+    let lines: Vec<Line> = (scroll..(scroll + h).min(doc.lines.len()))
+        .map(|i| {
+            let pieces = doc.pieces(i);
+            let marks: Vec<(usize, usize)> =
+                re.as_ref().map(|r| r.find_iter(&doc.lines[i]).map(|m| (m.start(), m.end())).collect()).unwrap_or_default();
+            let mut spans = vec![Span::styled(format!("{:>width$} ", i + 1), dim())];
+            spans.extend(overlay(&pieces, &marks, mark()));
+            let line = Line::from(spans);
+            if focus == Some(i + 1) { line.style(dark_focus) } else { line }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), body);
+}
+
+fn draw_status(f: &mut Frame, app: &App, area: Rect) {
+    let line = if let Some(m) = &app.message {
+        Line::styled(m.clone(), Style::default().fg(Color::Red))
+    } else {
+        let hints = match app.mode {
+            Mode::Browse => "↑↓ move  → open  ← close  Enter edit  Ctrl+F search  PgUp/PgDn scroll  . hidden  q quit",
+            Mode::Search => "↑↓ hits  Tab next file  Enter edit  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
+        };
+        Line::styled(hints, dim())
+    };
+    f.render_widget(Paragraph::new(line), area);
+}

@@ -1,0 +1,206 @@
+//! The folder as a flat list of visible rows. Expanding a folder inserts its
+//! children right after it; collapsing removes everything deeper below it.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use ignore::WalkBuilder;
+
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub name: String,
+    pub depth: usize,
+    pub dir: bool,
+    pub expanded: bool,
+}
+
+pub struct Tree {
+    pub root: PathBuf,
+    pub entries: Vec<Entry>,
+    pub hidden: bool,
+}
+
+/// The children of `dir`, folders first, each group by name. Respects
+/// .gitignore (and the ignore files of parent folders); `.git` never shows.
+pub fn children(dir: &Path, depth: usize, hidden: bool) -> Vec<Entry> {
+    let mut out: Vec<Entry> = WalkBuilder::new(dir)
+        .max_depth(Some(1))
+        .hidden(!hidden)
+        .filter_entry(|e| e.file_name() != ".git")
+        .build()
+        .filter_map(Result::ok)
+        .filter(|e| e.depth() == 1)
+        .map(|e| Entry {
+            name: e.file_name().to_string_lossy().into_owned(),
+            dir: e.file_type().is_some_and(|t| t.is_dir()),
+            path: e.into_path(),
+            depth,
+            expanded: false,
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.dir
+            .cmp(&a.dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    out
+}
+
+impl Tree {
+    pub fn new(root: PathBuf, hidden: bool) -> Self {
+        let entries = children(&root, 0, hidden);
+        Tree { root, entries, hidden }
+    }
+
+    /// Show a folder's children under it. False if not a closed folder.
+    pub fn expand(&mut self, i: usize) -> bool {
+        let Some(e) = self.entries.get(i) else { return false };
+        if !e.dir || e.expanded {
+            return false;
+        }
+        let kids = children(&e.path, e.depth + 1, self.hidden);
+        self.entries[i].expanded = true;
+        self.entries.splice(i + 1..i + 1, kids);
+        true
+    }
+
+    /// Hide a folder's children. False if not an open folder.
+    pub fn collapse(&mut self, i: usize) -> bool {
+        let Some(e) = self.entries.get(i) else { return false };
+        if !e.dir || !e.expanded {
+            return false;
+        }
+        let depth = e.depth;
+        let end = self.entries[i + 1..]
+            .iter()
+            .position(|x| x.depth <= depth)
+            .map_or(self.entries.len(), |p| i + 1 + p);
+        self.entries.drain(i + 1..end);
+        self.entries[i].expanded = false;
+        true
+    }
+
+    /// The row of the folder that contains row `i`.
+    pub fn parent(&self, i: usize) -> Option<usize> {
+        let depth = self.entries.get(i)?.depth;
+        (0..i).rev().find(|&j| self.entries[j].depth < depth)
+    }
+
+    /// Open the folders down to `path` and return its row.
+    pub fn reveal(&mut self, path: &Path) -> Option<usize> {
+        let rel = path.strip_prefix(&self.root).ok()?;
+        let mut at: Option<usize> = None;
+        let mut prefix = self.root.clone();
+        for part in rel.components() {
+            prefix.push(part);
+            if let Some(i) = at {
+                self.expand(i);
+            }
+            let (from, depth) = match at {
+                Some(i) => (i + 1, self.entries[i].depth + 1),
+                None => (0, 0),
+            };
+            let found = self.entries[from..]
+                .iter()
+                .take_while(|e| e.depth >= depth)
+                .position(|e| e.depth == depth && e.path == prefix)?;
+            at = Some(from + found);
+        }
+        at
+    }
+
+    /// Show or hide dotfiles, keeping open folders open.
+    pub fn toggle_hidden(&mut self) {
+        let open: HashSet<PathBuf> = self
+            .entries
+            .iter()
+            .filter(|e| e.expanded)
+            .map(|e| e.path.clone())
+            .collect();
+        self.hidden = !self.hidden;
+        self.entries = children(&self.root, 0, self.hidden);
+        let mut i = 0;
+        while i < self.entries.len() {
+            if open.contains(&self.entries[i].path) {
+                self.expand(i);
+            }
+            i += 1;
+        }
+    }
+
+    pub fn index_of(&self, path: &Path) -> Option<usize> {
+        self.entries.iter().position(|e| e.path == path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn fixture() -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        fs::create_dir_all(p.join("src/inner")).unwrap();
+        fs::create_dir(p.join(".git")).unwrap();
+        fs::write(p.join("src/inner/deep.py"), "x").unwrap();
+        fs::write(p.join("src/main.py"), "x").unwrap();
+        fs::write(p.join("Zed.md"), "x").unwrap();
+        fs::write(p.join("apple.txt"), "x").unwrap();
+        fs::write(p.join("skip.log"), "x").unwrap();
+        fs::write(p.join(".gitignore"), "*.log\n").unwrap();
+        d
+    }
+
+    fn names(t: &Tree) -> Vec<String> {
+        t.entries
+            .iter()
+            .map(|e| format!("{}{}", "  ".repeat(e.depth), e.name))
+            .collect()
+    }
+
+    #[test]
+    fn folders_first_ignored_and_hidden_left_out() {
+        let d = fixture();
+        let t = Tree::new(d.path().to_path_buf(), false);
+        assert_eq!(names(&t), ["src", "apple.txt", "Zed.md"]);
+    }
+
+    #[test]
+    fn expand_and_collapse_in_place() {
+        let d = fixture();
+        let mut t = Tree::new(d.path().to_path_buf(), false);
+        assert!(t.expand(0));
+        assert!(t.expand(1));
+        assert_eq!(
+            names(&t),
+            ["src", "  inner", "    deep.py", "  main.py", "apple.txt", "Zed.md"]
+        );
+        assert_eq!(t.parent(2), Some(1));
+        assert_eq!(t.parent(3), Some(0));
+        assert!(t.collapse(0));
+        assert_eq!(names(&t), ["src", "apple.txt", "Zed.md"]);
+        assert!(!t.collapse(0));
+    }
+
+    #[test]
+    fn reveal_opens_the_way_down() {
+        let d = fixture();
+        let mut t = Tree::new(d.path().to_path_buf(), false);
+        let i = t.reveal(&d.path().join("src/inner/deep.py")).unwrap();
+        assert_eq!(t.entries[i].name, "deep.py");
+        assert_eq!(t.reveal(&d.path().join("nope")), None);
+    }
+
+    #[test]
+    fn hidden_toggle_keeps_open_folders() {
+        let d = fixture();
+        let mut t = Tree::new(d.path().to_path_buf(), false);
+        t.expand(0);
+        t.toggle_hidden();
+        assert_eq!(names(&t)[..3], ["src", "  inner", "  main.py"]);
+        assert!(names(&t).contains(&".gitignore".to_string()));
+        assert!(!names(&t).contains(&".git".to_string()));
+    }
+}

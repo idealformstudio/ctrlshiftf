@@ -1,0 +1,35 @@
+[package]
+name = "ctrlshiftf"
+version = "0.1.0"
+edition = "2024"
+description = "Terminal code explorer: browse a repo as a tree, search it like Ctrl+Shift+F, open the editor at the hit"
+license = "MIT"
+authors = ["Lars Pittman <larspittman@gmail.com>"]
+repository = "https://github.com/lsp1138/ctrlshiftf"
+readme = "README.md"
+keywords = ["search", "tui", "ripgrep", "code", "explorer"]
+categories = ["command-line-utilities", "development-tools"]
+rust-version = "1.88"
+exclude = ["PLAN.md"]
+
+[[bin]]
+name = "csf"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.30"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+ignore = "0.4"
+grep-regex = "0.1"
+grep-searcher = "0.1"
+regex = "1"
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

@@ -23,6 +23,13 @@ fn selected() -> Style {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let [main, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
+    if !app.sidebar {
+        app.list_area = Rect::default();
+        app.preview_area = main;
+        draw_preview(f, app, main);
+        draw_status(f, app, status);
+        return;
+    }
     let [left, right] = Layout::horizontal([Constraint::Percentage(35), Constraint::Percentage(65)]).areas(main);
     app.list_area = left;
     app.preview_area = right;
@@ -221,9 +228,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let line = if let Some(m) = &app.message {
         Line::styled(m.clone(), Style::default().fg(Color::Red))
     } else {
-        let hints = match app.mode {
-            Mode::Browse => "↑↓ move  → open  ← close  Enter edit  Ctrl+F search  PgUp/PgDn scroll  . hidden  q quit",
-            Mode::Search => "↑↓ hits  Tab next file  Enter edit  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
+        let hints = match (app.mode, app.sidebar) {
+            (Mode::Browse, true) => "↑↓ move  → open  ← close  Enter edit  Ctrl+Shift+F search  Ctrl+Shift+B hide pane  PgUp/PgDn scroll  . hidden  q quit",
+            (Mode::Search, true) => "↑↓ hits  Tab next file  Enter edit  Alt+C case  Alt+W word  Alt+R regex  Ctrl+Shift+E tree  Ctrl+Shift+B hide pane",
+            (Mode::Browse, false) => "↑↓ scroll  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
+            (Mode::Search, false) => "↑↓ hits  Tab next file  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
         };
         Line::styled(hints, dim())
     };

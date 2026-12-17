@@ -35,6 +35,8 @@ pub enum Row {
 pub struct App {
     pub root: PathBuf,
     pub mode: Mode,
+    /// The left pane (tree or search); Ctrl+B hides it for a full-width file.
+    pub sidebar: bool,
     pub tree: Tree,
     pub tree_cursor: usize,
     pub tree_offset: usize,
@@ -73,6 +75,7 @@ impl App {
             tree: Tree::new(root.clone(), false),
             root,
             mode: Mode::Browse,
+            sidebar: true,
             tree_cursor: 0,
             tree_offset: 0,
             query: Query::default(),
@@ -204,7 +207,23 @@ impl App {
         if ctrl && matches!(k.code, KeyCode::Char('c')) {
             return Action::Quit;
         }
+        // Ctrl+Shift+B hides or shows the left pane; Ctrl+Shift+E shows the
+        // tree, Ctrl+Shift+F the search, in that pane. Terminals send these
+        // like Ctrl+B/E/F, and tmux keeps Ctrl+B, so Alt+B and Alt+E work
+        // too (the README has the Alacritty lines that send them).
+        if (ctrl || alt) && matches!(k.code, KeyCode::Char('b' | 'B')) {
+            self.sidebar = !self.sidebar;
+            return Action::None;
+        }
+        if (ctrl || alt) && matches!(k.code, KeyCode::Char('e' | 'E')) {
+            if self.mode == Mode::Search {
+                self.leave_search();
+            }
+            self.sidebar = true;
+            return Action::None;
+        }
         if ctrl && matches!(k.code, KeyCode::Char('f' | 'F')) {
+            self.sidebar = true;
             self.start_search(None);
             return Action::None;
         }
@@ -223,6 +242,15 @@ impl App {
 
     fn browse_key(&mut self, k: KeyEvent, ctrl: bool) -> Action {
         let n = self.tree.entries.len();
+        // With the pane hidden, the arrows move through the file instead.
+        if !self.sidebar {
+            match k.code {
+                KeyCode::Up | KeyCode::Char('k') => return self.scroll_preview(-1),
+                KeyCode::Down | KeyCode::Char('j') => return self.scroll_preview(1),
+                KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l' | '.' | '/') => return Action::None,
+                _ => {}
+            }
+        }
         match k.code {
             KeyCode::Char('q') => return Action::Quit,
             KeyCode::Char('/') => self.start_search(None),
@@ -273,8 +301,16 @@ impl App {
     }
 
     fn search_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) -> Action {
+        // With the pane hidden the search box is out of sight: no typing
+        // into it, but the arrows still walk the hits.
+        if !self.sidebar && matches!(k.code, KeyCode::Char(_) | KeyCode::Backspace) {
+            return Action::None;
+        }
         match k.code {
-            KeyCode::Esc => self.leave_search(),
+            KeyCode::Esc => {
+                self.leave_search();
+                self.sidebar = true;
+            }
             KeyCode::Enter => {
                 if let Some((path, Some(line))) = self.selected() {
                     let pattern = Some(self.query.pattern());
@@ -467,6 +503,43 @@ mod tests {
             }
             _ => panic!("expected Open"),
         }
+    }
+
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+
+    #[test]
+    fn ctrl_b_hides_the_pane_and_arrows_scroll_the_file() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.sql"), "1\n2\n3\n").unwrap();
+        std::fs::write(d.path().join("b.sql"), "x\n").unwrap();
+        let mut app = App::new(d.path().to_path_buf(), true);
+        app.key(ctrl('b'));
+        assert!(!app.sidebar);
+        app.key(key(KeyCode::Down));
+        assert_eq!(app.tree_cursor, 0, "the tree stays put");
+        assert_eq!(app.preview_scroll, 1, "the file scrolls");
+        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT));
+        assert!(app.sidebar, "Alt+B works too, for tmux");
+    }
+
+    #[test]
+    fn ctrl_e_and_ctrl_f_swap_the_pane() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("m")).unwrap();
+        std::fs::write(d.path().join("m/b.sql"), "orders\n").unwrap();
+        let mut app = App::new(d.path().to_path_buf(), true);
+        app.key(ctrl('b'));
+        app.key(ctrl('f'));
+        assert!(app.sidebar && app.mode == Mode::Search);
+        for c in "orders".chars() {
+            app.key(key(KeyCode::Char(c)));
+        }
+        settle(&mut app);
+        app.key(ctrl('e'));
+        assert_eq!(app.mode, Mode::Browse);
+        assert!(app.selected().unwrap().0.ends_with("m/b.sql"), "tree opens at the hit's file");
     }
 
     #[test]

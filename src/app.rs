@@ -327,9 +327,11 @@ impl App {
         self.active = to;
         self.line_cursor = None;
         if let Some(tab) = to.and_then(|i| self.tabs.get(i)) {
+            // A tab has the keyboard: the cursor is in its file.
             self.preview_scroll = tab.scroll;
-            self.line_cursor = tab.line;
+            self.line_cursor = tab.line.or(Some(tab.scroll));
             self.follow_cursor = false;
+            self.typing = false;
             self.preview_key = Some((tab.path.clone(), None));
         }
     }
@@ -359,7 +361,7 @@ impl App {
         let Some((path, _)) = self.browsed().filter(|(p, _)| !p.is_dir()) else { return };
         let (scroll, line) = (self.preview_scroll, self.line_cursor);
         self.open_tab(path);
-        (self.preview_scroll, self.line_cursor) = (scroll, line);
+        (self.preview_scroll, self.line_cursor) = (scroll, line.or(Some(scroll)));
     }
 
     fn close_tab(&mut self) {
@@ -493,6 +495,7 @@ impl App {
     }
 
     pub fn show_tree(&mut self) {
+        self.switch_tab(None); // the keyboard goes to the tree
         if self.mode == Mode::Search {
             self.leave_search();
         }
@@ -501,6 +504,7 @@ impl App {
 
     /// Search with the cursor in its box; results already there stay.
     pub fn show_search(&mut self) {
+        self.switch_tab(None);
         self.sidebar = true;
         if self.mode == Mode::Search {
             self.typing = true;
@@ -993,14 +997,17 @@ mod tests {
         let ctrl_page = |code| KeyEvent::new(code, KeyModifiers::CONTROL);
         app.key(key(KeyCode::Char('t'))); // keep a.sql
         assert_eq!((app.tabs.len(), app.active), (1, Some(0)));
-        app.preview_scroll = 2;
-        app.key(key(KeyCode::Down)); // browsing goes back to the preview
-        assert_eq!((app.active, shown(&app).as_str()), (None, "b.sql"));
+        app.key(key(KeyCode::Down)); // a tab has the keyboard: this moves in the file
+        app.key(key(KeyCode::Down));
+        assert_eq!((app.line_cursor, app.tree_cursor), (Some(2), 0));
+        app.key(ctrl('e')); // back to the tree, which shows the preview
+        assert_eq!((app.active, app.line_cursor), (None, None));
+        app.key(key(KeyCode::Down));
+        assert_eq!(shown(&app), "b.sql");
         app.key(key(KeyCode::Char('t')));
-        app.key(key(KeyCode::Char('t'))); // already a tab: nothing new
         assert_eq!(app.tabs.len(), 2);
         app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
-        assert_eq!((shown(&app).as_str(), app.preview_scroll), ("a.sql", 2), "a tab remembers its place");
+        assert_eq!((shown(&app).as_str(), app.line_cursor), ("a.sql", Some(2)), "a tab remembers its place");
         app.key(ctrl_page(KeyCode::PageDown));
         assert_eq!(shown(&app), "b.sql");
         app.key(ctrl_page(KeyCode::PageDown));
@@ -1011,7 +1018,7 @@ mod tests {
         assert_eq!((app.tabs.len(), app.active), (1, Some(0)), "closing goes to the tab on the left");
         match app.key(key(KeyCode::Enter)) {
             Action::Open(t) => assert!(t.path.ends_with("a.sql") && t.line == 3),
-            _ => panic!("Enter on a tab opens that file"),
+            _ => panic!("Enter on a tab opens that file at the cursor"),
         }
         app.key(ctrl('w'));
         assert_eq!((app.tabs.len(), app.active), (0, None));

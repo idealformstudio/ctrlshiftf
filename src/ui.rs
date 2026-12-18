@@ -349,10 +349,12 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     } else {
         let hints = if app.picker.is_some() {
             "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab, the tree follows  Esc cancel"
+        } else if app.line_cursor.is_some() && app.active.is_some() {
+            "↑↓ move in the file  Enter edit here  Shift+↑↓ scroll  Ctrl+PgUp/PgDn tabs  Ctrl+W close  ← or Ctrl+Shift+E to the tree  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
             "↑↓ pick line  Enter edit at this line  ← back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {
-            "→ into file  Enter edit  Shift+↑↓ scroll  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  ↑↓ back to browsing  Ctrl+Shift+P file"
+            "→ back into the file  Enter edit  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P file"
         } else {
             match (app.mode, app.sidebar) {
             (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",

@@ -30,8 +30,9 @@ and the tree opens down to it.
 **Tabs.** The file pane normally previews whatever the tree or the search
 is on. `t` keeps that file open as a tab, and the file picker always opens
 one. Ctrl+PageDown and Ctrl+PageUp go round the tabs, Alt+1 to Alt+9 jump
-to one, Ctrl+W closes it. Each tab remembers where you were in the file;
-moving in the tree or the results takes you back to the preview.
+to one, Ctrl+W closes it. A tab has the keyboard: ↑ ↓ move in its file,
+which remembers where you were. ← or Ctrl+Shift+E hand the keyboard back to
+the tree, Ctrl+Shift+F to the search.
 
 **Enter** opens the editor at the line: `$VISUAL`, else `$EDITOR`, else
 micro. micro also gets the search, so the match is highlighted when it

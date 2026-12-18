@@ -33,7 +33,7 @@ opens. Quit the editor and you are back where you were.
 | ← (h) | close folder, or go to its parent | |
 | Tab | | between the search text and the files field |
 | Alt+↓ / Alt+↑ | | next / previous file |
-| Enter | open the file in the editor | step into the file at the hit; Enter again opens the editor there |
+| Enter | open the file in the editor | open the editor at the hit |
 | Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
 | Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |
@@ -44,6 +44,10 @@ opens. Quit the editor and you are back where you were.
 | . | show hidden files | |
 | Esc | | back to the tree |
 | q, Ctrl+C | quit | Ctrl+C quits |
+
+The search box has the keyboard until you move into the results with ↓.
+From then on letters navigate (`j` `k` `l`), and Ctrl+Shift+F or `/` puts
+the cursor back in the box.
 
 Tab moves to the **files** field under the search text. `*.py` works as
 you expect. Plain words only have to be in the file's path, and all of them

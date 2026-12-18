@@ -125,9 +125,9 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
         }
         Paragraph::new(Line::from(spans))
     };
-    f.render_widget(field("search ", &q.text, !app.in_files), qa);
+    f.render_widget(field("search ", &q.text, app.typing && !app.in_files), qa);
     f.render_widget(Paragraph::new(Line::from(toggles)), ta);
-    f.render_widget(field("files  ", &q.files, app.in_files), files_input);
+    f.render_widget(field("files  ", &q.files, app.typing && app.in_files), files_input);
 
     let files = app.results.len();
     let stats = if let Some(e) = &app.search_error {
@@ -274,9 +274,10 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         } else {
             match (app.mode, app.sidebar) {
             (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
-            (Mode::Search, true) => "↑↓ hits  Shift+↑↓ scroll  Enter into file, Enter again edits  Tab files field  Alt+C case  Alt+W word  Alt+R regex  Ctrl+Shift+E tree  Ctrl+Shift+B pane",
+            (Mode::Search, true) if app.typing => "type to search  Tab files field  ↓ into the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
+            (Mode::Search, true) => "↑↓ jk hits  → l into file  Enter edit  Shift+↑↓ scroll  Ctrl+Shift+F or / search box  Tab files  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
-            (Mode::Search, false) => "↑↓ hits  Enter into file, Enter again edits  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
+            (Mode::Search, false) => "↑↓ hits  → into file  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
             }
         };
         Line::styled(hints, dim())

@@ -47,6 +47,9 @@ pub struct App {
     pub tree_offset: usize,
 
     pub query: Query,
+    /// The search box has the keyboard: letters edit it. Moving into the
+    /// results takes it away, so letters navigate; Ctrl+Shift+F gives it back.
+    pub typing: bool,
     /// Typing goes to the files field, not the search text (Tab switches).
     pub in_files: bool,
     pub results: Vec<FileHits>,
@@ -96,6 +99,7 @@ impl App {
             tree_cursor: 0,
             tree_offset: 0,
             query: Query::default(),
+            typing: false,
             in_files: false,
             results: vec![],
             rows: vec![],
@@ -128,6 +132,8 @@ impl App {
 
     pub fn start_search(&mut self, text: Option<String>) {
         self.mode = Mode::Search;
+        self.typing = true;
+        self.in_files = false;
         if let Some(t) = text {
             self.query.text = t;
         }
@@ -281,7 +287,8 @@ impl App {
 
     /// Keys while a line in the preview is picked. None: not handled here.
     fn cursor_key(&mut self, k: KeyEvent) -> Option<Action> {
-        let browse = self.mode == Mode::Browse;
+        // letters move too, unless they belong to the search box
+        let browse = self.mode == Mode::Browse || !self.typing;
         let page = self.preview_height.saturating_sub(2).max(1) as isize;
         match k.code {
             KeyCode::Up => self.move_line(-1),
@@ -320,9 +327,15 @@ impl App {
         self.sidebar = true;
     }
 
+    /// Search with the cursor in its box; results already there stay.
     pub fn show_search(&mut self) {
         self.sidebar = true;
-        self.start_search(None);
+        if self.mode == Mode::Search {
+            self.typing = true;
+            self.in_files = false;
+        } else {
+            self.start_search(None);
+        }
     }
 
     /// Files may have changed (an editor, a checkout in ggd): read them again.
@@ -339,6 +352,7 @@ impl App {
         };
         self.line_cursor = Some(line);
         self.follow_cursor = true;
+        self.typing = false;
     }
 
     fn browse_key(&mut self, k: KeyEvent, ctrl: bool) -> Action {
@@ -414,26 +428,54 @@ impl App {
     fn search_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) -> Action {
         // With the pane hidden the search box is out of sight: no typing
         // into it, but the arrows still walk the hits.
-        if !self.sidebar && matches!(k.code, KeyCode::Char(_) | KeyCode::Backspace) {
+        if !self.sidebar && self.typing && matches!(k.code, KeyCode::Char(_) | KeyCode::Backspace) {
             return Action::None;
         }
         match k.code {
-            // Into the file at the hit; Enter there opens the editor.
-            KeyCode::Right | KeyCode::Enter => self.enter_preview(),
+            KeyCode::Right => self.enter_preview(),
+            KeyCode::Enter => {
+                if let Some((path, Some(line))) = self.selected() {
+                    let pattern = Some(self.query.pattern());
+                    return Action::Open(Target { path, line, pattern });
+                }
+            }
             KeyCode::Esc => {
                 self.leave_search();
                 self.sidebar = true;
             }
-            KeyCode::Char('p') if ctrl => self.move_hit(-1),
-            KeyCode::Char('n') if ctrl => self.move_hit(1),
-            KeyCode::Tab | KeyCode::BackTab => self.in_files = !self.in_files,
-            KeyCode::Down if alt => self.move_file(1),
-            KeyCode::Up if alt => self.move_file(-1),
-            KeyCode::Up => self.move_hit(-1),
-            KeyCode::Down => self.move_hit(1),
+            // Moving into the results takes the keyboard from the box.
+            KeyCode::Down if alt => self.to_results(|a| a.move_file(1)),
+            KeyCode::Up if alt => self.to_results(|a| a.move_file(-1)),
+            KeyCode::Up => self.to_results(|a| a.move_hit(-1)),
+            KeyCode::Down => self.to_results(|a| a.move_hit(1)),
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.in_files = if self.typing { !self.in_files } else { true };
+                self.typing = true;
+            }
             KeyCode::Char('c' | 'C') if alt => self.toggle(|q| q.case = !q.case),
             KeyCode::Char('w' | 'W') if alt => self.toggle(|q| q.word = !q.word),
             KeyCode::Char('r' | 'R') if alt => self.toggle(|q| q.regex = !q.regex),
+            KeyCode::Char('p') if ctrl => self.move_hit(-1),
+            KeyCode::Char('n') if ctrl => self.move_hit(1),
+            _ if self.typing => self.box_key(k, ctrl, alt),
+            KeyCode::Char('j') => self.move_hit(1),
+            KeyCode::Char('k') => self.move_hit(-1),
+            KeyCode::Char('l') => self.enter_preview(),
+            KeyCode::Char('/') => self.show_search(),
+            KeyCode::Char('q') => return Action::Quit,
+            _ => {}
+        }
+        Action::None
+    }
+
+    fn to_results(&mut self, go: impl FnOnce(&mut Self)) {
+        self.typing = false;
+        go(self);
+    }
+
+    /// Keys for the search box while it has the keyboard.
+    fn box_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) {
+        match k.code {
             KeyCode::Char('u') if ctrl => self.edit(|t| t.clear()),
             KeyCode::Char('w') if ctrl => self.edit(|t| {
                 let keep = t.trim_end().rfind(' ').map_or(0, |i| i + 1);
@@ -445,7 +487,6 @@ impl App {
             KeyCode::Char(c) if !ctrl && !alt => self.edit(|t| t.push(c)),
             _ => {}
         }
-        Action::None
     }
 
     fn edit(&mut self, f: impl FnOnce(&mut String)) {
@@ -619,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn typing_reruns_and_enter_twice_opens_at_the_hit() {
+    fn typing_reruns_and_enter_opens_at_the_hit() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("a.py"), "x\ny = enrich(df)\n").unwrap();
         let mut app = App::new(d.path().to_path_buf());
@@ -628,9 +669,6 @@ mod tests {
             app.key(key(KeyCode::Char(c)));
         }
         settle(&mut app);
-        // the first Enter steps into the file at the hit, the second edits
-        assert!(matches!(app.key(key(KeyCode::Enter)), Action::None));
-        assert_eq!(app.line_cursor, Some(1));
         match app.key(key(KeyCode::Enter)) {
             Action::Open(t) => {
                 assert_eq!(t.line, 2);
@@ -696,6 +734,24 @@ mod tests {
         app.key(ctrl('e'));
         assert_eq!(app.mode, Mode::Browse);
         assert!(app.selected().unwrap().0.ends_with("m/b.sql"), "tree opens at the hit's file");
+    }
+
+    #[test]
+    fn moving_into_results_takes_the_keyboard_from_the_box() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.sql"), "orders\nx\norders\norders\n").unwrap();
+        let mut app = App::new(d.path().to_path_buf());
+        app.start_search(Some("orders".into()));
+        settle(&mut app);
+        app.key(key(KeyCode::Down));
+        assert!(!app.typing);
+        app.key(key(KeyCode::Char('j')));
+        assert_eq!((app.query.text.as_str(), app.selected().unwrap().1), ("orders", Some(4)));
+        app.key(ctrl('f'));
+        assert!(app.typing);
+        assert_eq!(app.selected().unwrap().1, Some(4), "the results stay as they were");
+        app.key(key(KeyCode::Char('j')));
+        assert_eq!(app.query.text, "ordersj");
     }
 
     #[test]

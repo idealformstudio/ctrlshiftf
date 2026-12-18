@@ -431,6 +431,14 @@ impl App {
         match k.code {
             KeyCode::PageDown if ctrl => self.cycle_tab(1),
             KeyCode::PageUp if ctrl => self.cycle_tab(-1),
+            // Sideways as on screen: the tree or search, then the tabs.
+            KeyCode::Left if ctrl => self.switch_tab(self.active.and_then(|i| i.checked_sub(1))),
+            KeyCode::Right if ctrl => {
+                let next = self.active.map_or(0, |i| i + 1);
+                if next < self.tabs.len() {
+                    self.switch_tab(Some(next));
+                }
+            }
             KeyCode::Char(c @ '1'..='9') if alt => {
                 let i = c as usize - '1' as usize;
                 if i < self.tabs.len() {
@@ -598,8 +606,8 @@ impl App {
             KeyCode::PageDown => self.move_line(page),
             KeyCode::Home => self.move_line(-(isize::MAX / 2)),
             KeyCode::End => self.move_line(isize::MAX / 2),
-            KeyCode::Left | KeyCode::Esc => self.line_cursor = None,
-            KeyCode::Char('h') if browse => self.line_cursor = None,
+            KeyCode::Left | KeyCode::Esc => self.leave_file(),
+            KeyCode::Char('h') if browse => self.leave_file(),
             KeyCode::Enter => {
                 let (path, _) = self.selected()?;
                 let pattern = (self.mode == Mode::Search).then(|| self.query.pattern());
@@ -609,6 +617,15 @@ impl App {
             _ => return None,
         }
         Some(Action::None)
+    }
+
+    /// Out of the file, to the left: back to the tree or the results.
+    fn leave_file(&mut self) {
+        if self.active.is_some() {
+            self.switch_tab(None); // the tab keeps its place
+        } else {
+            self.line_cursor = None;
+        }
     }
 
     fn move_line(&mut self, by: isize) {
@@ -679,6 +696,15 @@ impl App {
             }
         }
         self.editing &= self.active.and_then(|i| self.tabs.get(i)).is_some_and(|t| t.editor.is_some());
+    }
+
+    /// Line and, while typing, column of the cursor in the file (1-based).
+    pub fn position(&self) -> Option<(usize, Option<usize>)> {
+        let typing = self.editing.then(|| self.tabs.get(self.active?)?.editor.as_ref()).flatten();
+        match typing {
+            Some(editor) => Some((editor.cursor().0 + 1, Some(editor.cursor().1 + 1))),
+            None => self.line_cursor.map(|line| (line + 1, None)),
+        }
     }
 
     /// The text to draw for `path`: the active tab's while it is edited
@@ -1232,8 +1258,15 @@ mod tests {
         app.key(key(KeyCode::Down)); // a tab has the keyboard: this moves in the file
         app.key(key(KeyCode::Down));
         assert_eq!((app.line_cursor, app.tree_cursor), (Some(2), 0));
-        app.key(ctrl('e')); // back to the tree, which shows the preview
+        assert_eq!(app.position(), Some((3, None)));
+        app.key(key(KeyCode::Left)); // left of the file is the tree, which shows the preview
         assert_eq!((app.active, app.line_cursor), (None, None));
+        app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL)); // sideways into the first tab
+        assert_eq!(app.active, Some(0));
+        app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL));
+        assert_eq!(app.active, Some(0), "no tab further right");
+        app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL));
+        assert_eq!(app.active, None, "left of the first tab is the tree");
         app.key(key(KeyCode::Down));
         assert_eq!(shown(&app), "b.sql");
         app.key(key(KeyCode::Char('t')));

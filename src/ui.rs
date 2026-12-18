@@ -224,7 +224,7 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect, shown: &str) {
         let on = app.active == Some(i);
         spans.push(Span::styled(format!(" {unsaved}{} ", label(on, name(&tab.path))), style(on)));
     }
-    spans.push(Span::styled("   Ctrl+PgUp/PgDn switch  Alt+1, Alt+2… go  Ctrl+W close", dim()));
+    spans.push(Span::styled("   Ctrl+←/→ switch  Alt+1, Alt+2… go  Ctrl+W close", dim()));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
@@ -411,7 +411,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         } else if app.editing {
             "typing  Ctrl+S save  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+Shift+T shell"
         } else if app.line_cursor.is_some() && app.active.is_some() {
-            "↑↓ move in the file  Enter type here  m micro  Shift+↑↓ scroll  Ctrl+PgUp/PgDn tabs  Ctrl+W close  ← or Ctrl+Shift+E to the tree  Ctrl+Shift+F search"
+            "↑↓ move in the file  Enter type here  m micro  ← h to the explorer  Ctrl+←/→ explorer and tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
             "↑↓ pick line  Enter type here  m micro  ← back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {
@@ -427,5 +427,14 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         };
         Line::styled(hints, dim())
     };
-    f.render_widget(Paragraph::new(line), area);
+    // Where the cursor is, at the right end as editors show it.
+    let position = match app.position() {
+        Some((line, Some(col))) => format!(" Ln {line}, Col {col} "),
+        Some((line, None)) => format!(" Ln {line} "),
+        None => String::new(),
+    };
+    let [hints_area, position_area] =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(position.chars().count() as u16)]).areas(area);
+    f.render_widget(Paragraph::new(line), hints_area);
+    f.render_widget(Paragraph::new(position), position_area);
 }

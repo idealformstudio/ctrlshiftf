@@ -31,8 +31,8 @@ and the tree opens down to it.
 is on. `t` keeps that file open as a tab, and the file picker always opens
 one. Ctrl+PageDown and Ctrl+PageUp go round the tabs, Alt+1 to Alt+9 jump
 to one, Ctrl+W closes it. A tab has the keyboard: ↑ ↓ move in its file,
-which remembers where you were. ← or Ctrl+Shift+E hand the keyboard back to
-the tree, Ctrl+Shift+F to the search.
+which remembers where you were. ← (or `h`) hands the keyboard back to the tree or
+the results; Ctrl+← and Ctrl+→ step sideways through them and the tabs.
 
 **Editing.** Enter on a file puts the cursor in it, on the line you were
 on, and you type. The file becomes a tab, with a dot while it has unsaved
@@ -69,6 +69,7 @@ match is highlighted. Files csf could not write back exactly as they were
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
 | Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
 | t | keep the file as a tab | same, in the results |
+| Ctrl+→ / Ctrl+← | sideways: the tree or search, then each tab | same, outside typing |
 | Ctrl+PgDn / Ctrl+PgUp, Alt+1…9 | next / previous tab, tab by number | same |
 | Ctrl+W | close the tab | same, outside the search box |
 | Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |

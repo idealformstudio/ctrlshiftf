@@ -31,7 +31,7 @@ opens. Quit the editor and you are back where you were.
 | ↑ ↓ (j k) | move | previous / next hit |
 | → (l) | open folder | |
 | ← (h) | close folder, or go to its parent | |
-| Tab | | between the search text and the files field |
+| Tab / Shift+Tab | | down / up: search text, files field, then file by file |
 | Alt+↓ / Alt+↑ | | next / previous file |
 | Enter | open the file in the editor | open the editor at the hit |
 | Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
@@ -45,9 +45,10 @@ opens. Quit the editor and you are back where you were.
 | Esc | | back to the tree |
 | q, Ctrl+C | quit | Ctrl+C quits |
 
-The search box has the keyboard until you move into the results with ↓.
-From then on letters navigate (`j` `k` `l`), and Ctrl+Shift+F or `/` puts
-the cursor back in the box.
+Tab walks down: the search text, the files field, then the results file by
+file. Shift+Tab walks back up the same way. In the results, letters navigate (`j` `k` `l`) instead
+of editing the search; ↓ also gets you there, and Ctrl+Shift+F or `/` puts
+the cursor back in the search text.
 
 Tab moves to the **files** field under the search text. `*.py` works as
 you expect. Plain words only have to be in the file's path, and all of them

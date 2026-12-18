@@ -274,8 +274,8 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         } else {
             match (app.mode, app.sidebar) {
             (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
-            (Mode::Search, true) if app.typing => "type to search  Tab files field  ↓ into the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
-            (Mode::Search, true) => "↑↓ jk hits  → l into file  Enter edit  Shift+↑↓ scroll  Ctrl+Shift+F or / search box  Tab files  Esc tree",
+            (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
+            (Mode::Search, true) => "↑↓ jk hits  Tab next file  → l into file  Enter edit  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
             (Mode::Search, false) => "↑↓ hits  → into file  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
             }

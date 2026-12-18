@@ -448,10 +448,14 @@ impl App {
             KeyCode::Up if alt => self.to_results(|a| a.move_file(-1)),
             KeyCode::Up => self.to_results(|a| a.move_hit(-1)),
             KeyCode::Down => self.to_results(|a| a.move_hit(1)),
-            KeyCode::Tab | KeyCode::BackTab => {
-                self.in_files = if self.typing { !self.in_files } else { true };
-                self.typing = true;
-            }
+            // Tab walks down: search text, files field, then the results
+            // file by file. Shift+Tab walks back up the same way.
+            KeyCode::Tab if !self.typing => self.move_file(1),
+            KeyCode::Tab if self.in_files => self.typing = false,
+            KeyCode::Tab => self.in_files = true,
+            KeyCode::BackTab if self.typing => self.in_files = false,
+            KeyCode::BackTab if matches!(self.rows.get(self.res_cursor), Some(Row::Hit(1.., _))) => self.move_file(-1),
+            KeyCode::BackTab => (self.typing, self.in_files) = (true, true),
             KeyCode::Char('c' | 'C') if alt => self.toggle(|q| q.case = !q.case),
             KeyCode::Char('w' | 'W') if alt => self.toggle(|q| q.word = !q.word),
             KeyCode::Char('r' | 'R') if alt => self.toggle(|q| q.regex = !q.regex),
@@ -647,8 +651,9 @@ mod tests {
         app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
         assert!(app.selected().unwrap().0.ends_with("a.sql"));
         app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
-        // Tab moves to the files field; typing there narrows the search
-        app.key(key(KeyCode::Tab));
+        // from the first file, Shift+Tab steps back to the files field
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+        app.key(key(KeyCode::BackTab));
         for c in "m/".chars() {
             app.key(key(KeyCode::Char(c)));
         }
@@ -750,6 +755,33 @@ mod tests {
         app.key(ctrl('f'));
         assert!(app.typing);
         assert_eq!(app.selected().unwrap().1, Some(4), "the results stay as they were");
+    }
+
+    #[test]
+    fn tab_walks_down_through_fields_and_files_and_shift_tab_back() {
+        let d = tempfile::tempdir().unwrap();
+        for f in ["a.sql", "b.sql", "c.sql"] {
+            std::fs::write(d.path().join(f), "orders\n").unwrap();
+        }
+        let mut app = App::new(d.path().to_path_buf());
+        app.start_search(Some("orders".into()));
+        settle(&mut app);
+        let at = |app: &App| app.selected().unwrap().0.file_name().unwrap().to_string_lossy().into_owned();
+        app.key(key(KeyCode::Tab));
+        assert!(app.typing && app.in_files, "files field");
+        app.key(key(KeyCode::Tab));
+        assert!(!app.typing && at(&app) == "a.sql", "results, first file");
+        app.key(key(KeyCode::Tab));
+        app.key(key(KeyCode::Tab));
+        app.key(key(KeyCode::Tab));
+        assert_eq!(at(&app), "c.sql", "stays on the last file");
+        app.key(key(KeyCode::BackTab));
+        app.key(key(KeyCode::BackTab));
+        assert!(!app.typing && at(&app) == "a.sql");
+        app.key(key(KeyCode::BackTab));
+        assert!(app.typing && app.in_files, "back in the files field");
+        app.key(key(KeyCode::BackTab));
+        assert!(app.typing && !app.in_files, "back in the search text");
         app.key(key(KeyCode::Char('j')));
         assert_eq!(app.query.text, "ordersj");
     }

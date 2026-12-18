@@ -101,27 +101,39 @@ fn toggle(label: &str, on: bool) -> Span<'static> {
 }
 
 fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
-    let [input, info, list] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    let [input, files_input, info, list] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(0),
+    ])
+    .areas(area);
     let q = &app.query;
     let toggles = vec![toggle("Aa", q.case), toggle("ab", q.word), toggle(".*", q.regex)];
     let tw: u16 = 12;
     let [qa, ta] = Layout::horizontal([Constraint::Min(1), Constraint::Length(tw)]).areas(input);
-    f.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled("search ", dim()),
-            Span::styled(q.text.clone(), Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled("▏", Style::default().fg(Color::Blue)),
-        ])),
-        qa,
-    );
+    // The field being typed into is bold and has the cursor.
+    let field = |label: &'static str, text: &str, active: bool| {
+        let mut spans = vec![Span::styled(label, dim())];
+        if active {
+            spans.push(Span::styled(text.to_string(), Style::default().add_modifier(Modifier::BOLD)));
+            spans.push(Span::styled("▏", Style::default().fg(Color::Blue)));
+        } else if text.is_empty() && label.starts_with("files") {
+            spans.push(Span::styled("all  (Tab: *.py, or words in the path)", dim()));
+        } else {
+            spans.push(Span::raw(text.to_string()));
+        }
+        Paragraph::new(Line::from(spans))
+    };
+    f.render_widget(field("search ", &q.text, !app.in_files), qa);
     f.render_widget(Paragraph::new(Line::from(toggles)), ta);
+    f.render_widget(field("files  ", &q.files, app.in_files), files_input);
 
     let files = app.results.len();
     let stats = if let Some(e) = &app.search_error {
         Line::styled(e.lines().last().unwrap_or(e).to_string(), Style::default().fg(Color::Red))
-    } else if q.needle().is_empty() {
-        Line::styled("type to search; add @py or @dir/ to pick files", dim())
+    } else if q.text.is_empty() {
+        Line::styled("type to search the files", dim())
     } else {
         let mut s = format!("{} hits in {} files", app.hit_count, files);
         if app.searching {
@@ -262,9 +274,9 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         } else {
             match (app.mode, app.sidebar) {
             (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
-            (Mode::Search, true) => "↑↓ hits  → into file  Tab next file  Enter edit  Alt+C case  Alt+W word  Alt+R regex  Ctrl+Shift+E tree  Ctrl+Shift+B pane",
+            (Mode::Search, true) => "↑↓ hits  Alt+↑↓ files  Tab files field  → into file  Enter edit  Alt+C case  Alt+W word  Alt+R regex  Ctrl+Shift+E tree  Ctrl+Shift+B pane",
             (Mode::Browse, false) => "↑↓ scroll  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
-            (Mode::Search, false) => "↑↓ hits  Tab next file  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
+            (Mode::Search, false) => "↑↓ hits  Alt+↑↓ files  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
             }
         };
         Line::styled(hints, dim())

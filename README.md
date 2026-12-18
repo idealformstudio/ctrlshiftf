@@ -31,7 +31,8 @@ opens. Quit the editor and you are back where you were.
 | ↑ ↓ (j k) | move | previous / next hit |
 | → (l) | open folder | |
 | ← (h) | close folder, or go to its parent | |
-| Tab / Shift+Tab | | next / previous file |
+| Tab | | between the search text and the files field |
+| Alt+↓ / Alt+↑ | | next / previous file |
 | Enter | open the file in the editor | open the editor at the hit |
 | Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
@@ -44,8 +45,10 @@ opens. Quit the editor and you are back where you were.
 | Esc | | back to the tree |
 | q, Ctrl+C | quit | Ctrl+C quits |
 
-End the search with `@py` to look only in `.py` files, or with a part of the
-path, `@silver/`. Several narrow it further: `orders @sql @silver/`.
+Tab moves to the **files** field under the search text. `*.py` works as
+you expect. Plain words only have to be in the file's path, and all of them
+must match: `*.py gold/` is Python files under a `gold` folder. `!` in
+front excludes: `!test`.
 
 Case is smart when Alt+C is off: lowercase matches any case, a capital
 makes it exact, like ripgrep.

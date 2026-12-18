@@ -47,6 +47,8 @@ pub struct App {
     pub tree_offset: usize,
 
     pub query: Query,
+    /// Typing goes to the files field, not the search text (Tab switches).
+    pub in_files: bool,
     pub results: Vec<FileHits>,
     pub rows: Vec<Row>,
     pub hit_count: usize,
@@ -94,6 +96,7 @@ impl App {
             tree_cursor: 0,
             tree_offset: 0,
             query: Query::default(),
+            in_files: false,
             results: vec![],
             rows: vec![],
             hit_count: 0,
@@ -140,7 +143,7 @@ impl App {
         self.res_offset = 0;
         self.truncated = false;
         self.search_error = None;
-        self.searching = !self.query.needle().is_empty();
+        self.searching = !self.query.text.is_empty();
         self.searcher.start(self.generation, &self.root, &self.query, self.tree.hidden);
     }
 
@@ -426,12 +429,13 @@ impl App {
                     return Action::Open(Target { path, line, pattern });
                 }
             }
-            KeyCode::Up => self.move_hit(-1),
-            KeyCode::Down => self.move_hit(1),
             KeyCode::Char('p') if ctrl => self.move_hit(-1),
             KeyCode::Char('n') if ctrl => self.move_hit(1),
-            KeyCode::Tab => self.move_file(1),
-            KeyCode::BackTab => self.move_file(-1),
+            KeyCode::Tab | KeyCode::BackTab => self.in_files = !self.in_files,
+            KeyCode::Down if alt => self.move_file(1),
+            KeyCode::Up if alt => self.move_file(-1),
+            KeyCode::Up => self.move_hit(-1),
+            KeyCode::Down => self.move_hit(1),
             KeyCode::Char('c' | 'C') if alt => self.toggle(|q| q.case = !q.case),
             KeyCode::Char('w' | 'W') if alt => self.toggle(|q| q.word = !q.word),
             KeyCode::Char('r' | 'R') if alt => self.toggle(|q| q.regex = !q.regex),
@@ -450,9 +454,10 @@ impl App {
     }
 
     fn edit(&mut self, f: impl FnOnce(&mut String)) {
-        let before = self.query.text.clone();
-        f(&mut self.query.text);
-        if self.query.text != before {
+        let field = if self.in_files { &mut self.query.files } else { &mut self.query.text };
+        let before = field.clone();
+        f(field);
+        if *field != before {
             self.rerun();
         }
     }
@@ -603,9 +608,16 @@ mod tests {
         assert_eq!(app.selected().unwrap().1, Some(3));
         app.key(key(KeyCode::Down)); // skips the file heading
         assert!(app.selected().unwrap().0.ends_with("m/b.sql"));
-        app.key(key(KeyCode::BackTab));
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
         assert!(app.selected().unwrap().0.ends_with("a.sql"));
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
+        // Tab moves to the files field; typing there narrows the search
         app.key(key(KeyCode::Tab));
+        for c in "m/".chars() {
+            app.key(key(KeyCode::Char(c)));
+        }
+        settle(&mut app);
+        assert_eq!((app.query.text.as_str(), app.query.files.as_str(), app.hit_count), ("orders", "m/", 1));
         app.key(key(KeyCode::Esc));
         assert_eq!(app.mode, Mode::Browse);
         assert!(app.selected().unwrap().0.ends_with("m/b.sql"));

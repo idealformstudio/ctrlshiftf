@@ -17,6 +17,10 @@ fn dim() -> Style {
 fn mark() -> Style {
     Style::default().bg(Color::Yellow).fg(Color::Black)
 }
+/// The row the cursor would be on, when the keyboard is elsewhere.
+fn faint_bar() -> Style {
+    Style::default().bg(Color::Indexed(if crate::highlight::prefers_dark_cached() { 237 } else { 254 }))
+}
 fn selected() -> Style {
     Style::default().add_modifier(Modifier::REVERSED)
 }
@@ -114,7 +118,9 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
     let [qa, ta] = Layout::horizontal([Constraint::Min(1), Constraint::Length(tw)]).areas(input);
     // The field being typed into is bold and has the cursor.
     let field = |label: &'static str, text: &str, active: bool| {
-        let mut spans = vec![Span::styled(label, dim())];
+        let label_style =
+            if active { Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD) } else { dim() };
+        let mut spans = vec![Span::styled(label, label_style)];
         if active {
             spans.push(Span::styled(text.to_string(), Style::default().add_modifier(Modifier::BOLD)));
             spans.push(Span::styled("▏", Style::default().fg(Color::Blue)));
@@ -177,7 +183,13 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
                 let mut spans = vec![Span::styled(format!("{:>5}  ", hit.line), dim())];
                 spans.extend(overlay(&[(Style::default(), text)], &marks, mark()));
                 let line = Line::from(spans);
-                if i == app.res_cursor { line.style(selected()) } else { line }
+                // A full bar when the keyboard is here, a faint one while
+                // it is still in the fields above.
+                match (i == app.res_cursor, app.typing) {
+                    (true, false) => line.style(selected()),
+                    (true, true) => line.style(faint_bar()),
+                    _ => line,
+                }
             }
         })
         .collect();
@@ -216,7 +228,7 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
 
     let h = body.height as usize;
     let re = if app.mode == Mode::Search { app.query.regex() } else { None };
-    let dark_focus = Style::default().bg(Color::Indexed(if crate::highlight::prefers_dark_cached() { 237 } else { 254 }));
+    let dark_focus = faint_bar();
     // Clamp the scroll and the picked line before colouring down to them.
     let len = app.doc(&path, 0).lines.len();
     let last = len.saturating_sub(1);

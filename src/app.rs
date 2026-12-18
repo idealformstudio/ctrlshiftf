@@ -177,9 +177,10 @@ impl App {
     pub fn selected(&self) -> Option<(PathBuf, Option<usize>)> {
         match self.mode {
             Mode::Browse => self.tree.entries.get(self.tree_cursor).map(|e| (e.path.clone(), None)),
+            // Until there is a hit, the file from the tree stays in view.
             Mode::Search => match self.rows.get(self.res_cursor) {
                 Some(&Row::Hit(f, h)) => Some((self.results[f].path.clone(), Some(self.results[f].hits[h].line))),
-                _ => None,
+                _ => self.tree.entries.get(self.tree_cursor).map(|e| (e.path.clone(), None)),
             },
         }
     }

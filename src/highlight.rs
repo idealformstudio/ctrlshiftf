@@ -7,8 +7,11 @@ use std::process::Command;
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
+use std::str::FromStr;
+
 use syntect::highlighting::{
-    FontStyle, HighlightIterator, HighlightState, Highlighter, Theme, ThemeSet,
+    Color as Rgba, FontStyle, HighlightIterator, HighlightState, Highlighter, ScopeSelectors, StyleModifier,
+    Theme, ThemeItem, ThemeSettings,
 };
 use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
 
@@ -21,13 +24,46 @@ pub struct Colours {
     theme: Theme,
 }
 
+/// Which of the terminal's 16 colours each kind of code gets. The terminal's
+/// palette is the theme: change it there and csf follows, as do delta's and
+/// micro's schemes built on the same table (`micro/csf.micro`). The
+/// assignment is Nord's: blue keywords, green strings, grey comments.
+const PALETTE: &[(&str, u8)] = &[
+    ("comment", 8),
+    ("string", 2),
+    ("constant.numeric", 5),
+    ("constant.language", 4),
+    ("constant.character.escape", 3),
+    ("keyword, storage", 4),
+    ("entity.name.function, support.function", 6),
+    ("entity.name.class, entity.name.type, support.type, support.class", 14),
+    ("entity.name.function.decorator, meta.annotation", 3),
+    ("entity.name.tag", 4),
+    ("entity.other.attribute-name", 14),
+    ("invalid", 1),
+];
+
+/// syntect themes hold RGB colours; a palette index travels in the red
+/// channel with alpha 0, and alpha 1 means the terminal's own text colour.
+const DEFAULT: Rgba = Rgba { r: 0, g: 0, b: 0, a: 1 };
+
 impl Colours {
-    pub fn new(dark: bool) -> Self {
-        let mut themes = ThemeSet::load_defaults().themes;
-        let name = if dark { "base16-ocean.dark" } else { "InspiredGitHub" };
+    pub fn new() -> Self {
+        let scopes = PALETTE
+            .iter()
+            .map(|&(selector, index)| ThemeItem {
+                scope: ScopeSelectors::from_str(selector).expect("valid selector"),
+                style: StyleModifier {
+                    foreground: Some(Rgba { r: index, g: 0, b: 0, a: 0 }),
+                    background: None,
+                    font_style: None,
+                },
+            })
+            .collect();
+        let settings = ThemeSettings { foreground: Some(DEFAULT), ..Default::default() };
         Colours {
             syntaxes: SyntaxSet::load_defaults_newlines(),
-            theme: themes.remove(name).expect("syntect ships this theme"),
+            theme: Theme { scopes, settings, ..Default::default() },
         }
     }
 }
@@ -103,8 +139,8 @@ impl Doc {
     }
 }
 
-fn to_style(c: syntect::highlighting::Color, f: FontStyle) -> Style {
-    let mut s = Style::default().fg(Color::Rgb(c.r, c.g, c.b));
+fn to_style(c: Rgba, f: FontStyle) -> Style {
+    let mut s = if c.a == 0 { Style::default().fg(Color::Indexed(c.r)) } else { Style::default() };
     if f.contains(FontStyle::BOLD) {
         s = s.add_modifier(Modifier::BOLD);
     }
@@ -194,7 +230,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("x.py");
         std::fs::write(&p, "def f():\n\treturn 1\n").unwrap();
-        let c = Colours::new(true);
+        let c = Colours::new();
         let mut doc = Doc::load(&p, &c);
         assert_eq!(doc.lines, ["def f():", "    return 1"]);
         doc.colour_upto(1, &c);
@@ -207,6 +243,6 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("b");
         std::fs::write(&p, b"ab\0cd").unwrap();
-        assert_eq!(Doc::load(&p, &Colours::new(false)).note.as_deref(), Some("binary file"));
+        assert_eq!(Doc::load(&p, &Colours::new()).note.as_deref(), Some("binary file"));
     }
 }

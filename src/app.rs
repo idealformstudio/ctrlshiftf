@@ -85,7 +85,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(root: PathBuf, dark: bool) -> Self {
+    pub fn new(root: PathBuf) -> Self {
         App {
             tree: Tree::new(root.clone(), false),
             root,
@@ -107,7 +107,7 @@ impl App {
             search_error: None,
             searcher: Searcher::new(),
             generation: 0,
-            colours: Colours::new(dark),
+            colours: Colours::new(),
             cache: vec![],
             preview_scroll: 0,
             line_cursor: None,
@@ -593,7 +593,7 @@ mod tests {
         std::fs::create_dir(d.path().join("m")).unwrap();
         std::fs::write(d.path().join("a.sql"), "orders\nnope\norders\n").unwrap();
         std::fs::write(d.path().join("m/b.sql"), "x orders\n").unwrap();
-        let mut app = App::new(d.path().to_path_buf(), true);
+        let mut app = App::new(d.path().to_path_buf());
         app.start_search(Some("orders".into()));
         settle(&mut app);
         assert_eq!(app.hit_count, 3);
@@ -622,7 +622,7 @@ mod tests {
     fn typing_reruns_and_enter_twice_opens_at_the_hit() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("a.py"), "x\ny = enrich(df)\n").unwrap();
-        let mut app = App::new(d.path().to_path_buf(), true);
+        let mut app = App::new(d.path().to_path_buf());
         app.start_search(None);
         for c in "enr".chars() {
             app.key(key(KeyCode::Char(c)));
@@ -649,7 +649,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("a.sql"), "1\n2\n3\n").unwrap();
         std::fs::write(d.path().join("b.sql"), "x\n").unwrap();
-        let mut app = App::new(d.path().to_path_buf(), true);
+        let mut app = App::new(d.path().to_path_buf());
         app.key(ctrl('b'));
         assert!(!app.sidebar);
         app.key(key(KeyCode::Down));
@@ -663,7 +663,7 @@ mod tests {
     fn right_picks_a_line_and_enter_opens_there() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("a.sql"), "1\n2\n3\n4\n").unwrap();
-        let mut app = App::new(d.path().to_path_buf(), true);
+        let mut app = App::new(d.path().to_path_buf());
         app.key(key(KeyCode::Right));
         assert_eq!(app.line_cursor, Some(0));
         app.key(key(KeyCode::Down));
@@ -685,7 +685,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir(d.path().join("m")).unwrap();
         std::fs::write(d.path().join("m/b.sql"), "orders\n").unwrap();
-        let mut app = App::new(d.path().to_path_buf(), true);
+        let mut app = App::new(d.path().to_path_buf());
         app.key(ctrl('b'));
         app.key(ctrl('f'));
         assert!(app.sidebar && app.mode == Mode::Search);
@@ -703,7 +703,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir(d.path().join("m")).unwrap();
         std::fs::write(d.path().join("m/b.sql"), "x").unwrap();
-        let mut app = App::new(d.path().to_path_buf(), true);
+        let mut app = App::new(d.path().to_path_buf());
         app.key(key(KeyCode::Right));
         assert_eq!(app.tree.entries.len(), 2);
         app.key(key(KeyCode::Right));

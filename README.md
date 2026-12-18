@@ -75,8 +75,14 @@ With the pane hidden, the arrows scroll the file (browse) or walk the hits
 
 ### Colours
 
-Light or dark follows the desktop (GNOME, macOS). `CSF_THEME=light` or
-`dark` decides instead.
+csf has no theme of its own: code is coloured with the terminal's 16
+colours (blue keywords, green strings, grey comments, cyan functions), so
+it looks like your terminal and follows it from day to night.
+`CSF_THEME=light` or `dark` only decides the shade of the highlighted line
+when the desktop cannot be asked.
+
+For micro in the same colours, copy `micro/csf.micro` to
+`~/.config/micro/colorschemes/` and `set colorscheme csf` in micro.
 
 ## Install
 

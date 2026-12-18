@@ -51,7 +51,7 @@ fn csf() -> Result<()> {
     let root = args.path.unwrap_or_else(|| PathBuf::from("."));
     let root = root.canonicalize().with_context(|| format!("cannot open {}", root.display()))?;
     anyhow::ensure!(root.is_dir(), "{} is not a folder", root.display());
-    let mut app = app::App::new(root, highlight::prefers_dark_cached());
+    let mut app = app::App::new(root);
     if let Some(text) = args.search {
         app.start_search(Some(text));
     }

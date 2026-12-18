@@ -22,6 +22,8 @@ pub enum Action {
     Open(Target),
     /// Open ggd (gitgraphd) on this folder.
     Git,
+    /// A shell in this folder; csf waits underneath.
+    Shell,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -546,6 +548,10 @@ impl App {
         if ctrl && matches!(k.code, KeyCode::Char('f' | 'F')) {
             self.show_search();
             return Action::None;
+        }
+        // Ctrl+Shift+T, terminal: a shell here, csf as it is when you exit.
+        if (ctrl || alt) && matches!(k.code, KeyCode::Char('t' | 'T')) {
+            return Action::Shell;
         }
         // Ctrl+Shift+G, source control: ggd. Back to it if it started csf.
         if (ctrl || alt) && matches!(k.code, KeyCode::Char('g' | 'G')) {

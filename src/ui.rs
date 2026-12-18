@@ -399,7 +399,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         let hints = if app.picker.is_some() {
             "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab, the tree follows  Esc cancel"
         } else if app.editing {
-            "typing  Ctrl+S save  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing"
+            "typing  Ctrl+S save  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+Shift+T shell"
         } else if app.line_cursor.is_some() && app.active.is_some() {
             "↑↓ move in the file  Enter type here  m micro  Shift+↑↓ scroll  Ctrl+PgUp/PgDn tabs  Ctrl+W close  ← or Ctrl+Shift+E to the tree  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
@@ -408,7 +408,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             "→ back into the file  Enter type in it  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P file"
         } else {
             match (app.mode, app.sidebar) {
-            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
+            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
             (Mode::Search, true) => "↑↓ jk hits  Tab next file  → l into file  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",

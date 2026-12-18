@@ -73,6 +73,7 @@ match is highlighted. Files csf could not write back exactly as they were
 | Ctrl+W | close the tab | same, outside the search box |
 | Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |
 | Ctrl+Shift+G (Alt+G) | [ggd](https://github.com/idealformstudio/gitgraphd) on this folder | same |
+| Ctrl+Shift+T (Alt+T, Ctrl+T) | a shell in this folder; `exit` returns to csf as you left it | same |
 | Alt+C, Alt+W, Alt+R | | match case, whole word, regex |
 | Ctrl+U, Ctrl+W | | clear the search, delete a word |
 | PgUp PgDn, Shift+J K, wheel | scroll the preview | scroll the preview |
@@ -108,6 +109,7 @@ bindings = [
   { key = "B", mods = "Control|Shift", chars = "\u001bb" },  # Alt+B
   { key = "G", mods = "Control|Shift", chars = "\u001bg" },  # Alt+G
   { key = "P", mods = "Control|Shift", chars = "\u001bp" },  # Alt+P
+  { key = "T", mods = "Control|Shift", chars = "\u001bt" },  # Alt+T
 ]
 ```
 

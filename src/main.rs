@@ -130,6 +130,18 @@ fn run(terminal: &mut Term, app: &mut app::App, enhanced: bool) -> Result<()> {
                 }
                 app.forget_files();
             }
+            app::Action::Shell => {
+                let root = app.root.clone();
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| "sh".into());
+                let status = with_terminal_released(terminal, enhanced, || {
+                    println!("csf: a shell in {}. exit or Ctrl+D goes back to csf.", root.display());
+                    Command::new(&shell).current_dir(&root).env("CSF_SHELL", "1").status()
+                })?;
+                if status.is_err() {
+                    app.message = Some(format!("could not start {shell}"));
+                }
+                app.forget_files();
+            }
             app::Action::Git => {
                 let root = app.root.clone();
                 let status = with_terminal_released(terminal, enhanced, || {

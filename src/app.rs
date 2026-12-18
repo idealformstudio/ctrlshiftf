@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
+use crate::edit::{Editor, Saved};
 use crate::editor::Target;
 use crate::highlight::{Colours, Doc};
 use crate::picker::Picker;
@@ -40,6 +41,22 @@ pub struct Tab {
     pub path: PathBuf,
     scroll: usize,
     line: Option<usize>,
+    /// The text while it is being edited here, with its undo history.
+    pub editor: Option<Editor>,
+}
+
+impl Tab {
+    pub fn dirty(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| e.dirty)
+    }
+}
+
+/// Asked once, done when the same key comes again.
+#[derive(Clone, Copy, PartialEq)]
+enum Pending {
+    Quit,
+    Close,
+    Overwrite,
 }
 
 pub struct App {
@@ -51,6 +68,9 @@ pub struct App {
     /// active tab the preview: whatever the tree or the search is on.
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
+    /// Keys type into the active tab's file.
+    pub editing: bool,
+    pending: Option<Pending>,
     /// The left pane (tree or search); Ctrl+B hides it for a full-width file.
     pub sidebar: bool,
     /// Its width in percent; Alt+Left/Right or dragging the divider.
@@ -98,7 +118,12 @@ pub struct App {
     pub main_area: Rect,
     pub divider_x: Option<u16>,
 
+    /// Where the file's text starts on screen, for the mouse (set by the UI).
+    pub text_x: u16,
+
+    /// Something went wrong, in red; or just worth saying.
     pub message: Option<String>,
+    pub notice: Option<String>,
 }
 
 impl App {
@@ -110,6 +135,10 @@ impl App {
             picker: None,
             tabs: vec![],
             active: None,
+            editing: false,
+            pending: None,
+            notice: None,
+            text_x: 0,
             sidebar: true,
             sidebar_pct: 30,
             dragging: false,
@@ -262,16 +291,126 @@ impl App {
 
     pub fn key(&mut self, k: KeyEvent) -> Action {
         self.message = None;
+        self.notice = None;
+        let asked = self.pending.take();
+        let action = self.dispatch(k, asked);
+        // Unsaved text is not thrown away on one key press.
+        let unsaved = self.tabs.iter().filter(|t| t.dirty()).count();
+        if matches!(action, Action::Quit) && unsaved > 0 && asked != Some(Pending::Quit) {
+            self.pending = Some(Pending::Quit);
+            self.message = Some(format!("{unsaved} unsaved: the same key again quits without saving"));
+            return Action::None;
+        }
+        action
+    }
+
+    fn editor(&mut self) -> Option<&mut Editor> {
+        self.tabs.get_mut(self.active?)?.editor.as_mut()
+    }
+
+    /// The cursor moved or the text changed: keep it on screen.
+    fn follow_editor(&mut self) {
+        if let Some(row) = self.editor().map(|e| e.cursor().0) {
+            self.line_cursor = Some(row);
+            self.follow_cursor = true;
+        }
+    }
+
+    /// Type in the file at `row` (0-based): in the pane if csf can write the
+    /// file back exactly, else in the editor program.
+    fn edit_at(&mut self, path: PathBuf, row: usize, pattern: Option<String>) -> Action {
+        if path.is_dir() {
+            return Action::None;
+        }
+        let scroll = self.preview_scroll;
+        self.open_tab(path.clone());
+        self.preview_scroll = scroll;
+        let App { tabs, active, colours, .. } = self;
+        let Some(tab) = active.and_then(|i| tabs.get_mut(i)) else { return Action::None };
+        if tab.editor.as_ref().is_some_and(|e| !e.dirty && e.stale()) {
+            tab.editor = None; // changed on disk, nothing of ours to lose: read it again
+        }
+        if tab.editor.is_none() {
+            match Editor::open(&path, colours) {
+                Ok(editor) => tab.editor = Some(editor),
+                Err(why) => {
+                    self.notice = Some(format!("{why}, so it opened in the editor program"));
+                    return Action::Open(Target { path, line: row + 1, pattern });
+                }
+            }
+        }
+        if let Some(editor) = tab.editor.as_mut() {
+            if editor.cursor().0 != row {
+                editor.go_to(row, 0);
+            }
+        }
+        self.editing = true;
+        self.typing = false;
+        self.follow_editor();
+        Action::None
+    }
+
+    /// The file and line on screen, for the editor program (`m`).
+    fn external(&self) -> Option<Action> {
+        let (path, hit) = self.selected().filter(|(p, _)| !p.is_dir())?;
+        let line = self.line_cursor.map(|c| c + 1).or(hit).unwrap_or(self.preview_scroll + 1);
+        let pattern = (self.mode == Mode::Search).then(|| self.query.pattern());
+        Some(Action::Open(Target { path, line, pattern }))
+    }
+
+    fn save(&mut self, overwrite: bool) {
+        let Some(editor) = self.editor() else { return };
+        match editor.save(overwrite) {
+            Ok(Saved::Done) => self.notice = Some("saved".into()),
+            Ok(Saved::ChangedOnDisk) => {
+                self.pending = Some(Pending::Overwrite);
+                self.message = Some("the file changed on disk since you opened it: Ctrl+S again overwrites it".into());
+            }
+            Err(e) => self.message = Some(format!("not saved: {e}")),
+        }
+    }
+
+    /// Text pasted by the terminal goes where typing goes.
+    pub fn paste(&mut self, text: &str) {
+        if self.editing {
+            if let Some(editor) = self.editor() {
+                editor.insert(text);
+            }
+            self.follow_editor();
+        } else if let Some(picker) = self.picker.as_mut() {
+            picker.edit(|q| q.push_str(text.trim()));
+        } else if self.mode == Mode::Search && self.typing {
+            self.edit(|t| t.push_str(text.lines().next().unwrap_or("")));
+        }
+    }
+
+    fn dispatch(&mut self, k: KeyEvent, asked: Option<Pending>) -> Action {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
-        if ctrl && matches!(k.code, KeyCode::Char('c')) {
+        // While typing in a file the keys are the file's: Ctrl+C copies.
+        if self.editing && self.picker.is_none() {
+            if k.code == KeyCode::Esc {
+                self.editing = false;
+                return Action::None;
+            }
+            let page = self.preview_height.saturating_sub(2).max(1);
+            if self.editor().is_some_and(|e| e.key(k, page)) {
+                self.follow_editor();
+                return Action::None;
+            }
+        }
+        if ctrl && matches!(k.code, KeyCode::Char('s')) {
+            self.save(asked == Some(Pending::Overwrite));
+            return Action::None;
+        }
+        if ctrl && matches!(k.code, KeyCode::Char('c' | 'q')) {
             return Action::Quit;
         }
         if self.picker.is_some() {
             self.picker_key(k, ctrl, alt);
             return Action::None;
         }
-        if let Some(action) = self.tab_key(k, ctrl, alt) {
+        if let Some(action) = self.tab_key(k, ctrl, alt, asked) {
             return action;
         }
         // Moving in the tree or the search shows that file: the preview tab.
@@ -284,7 +423,7 @@ impl App {
     }
 
     /// Keys for the tabs. None: not a tab key here.
-    fn tab_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) -> Option<Action> {
+    fn tab_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool, asked: Option<Pending>) -> Option<Action> {
         // letters are commands unless a search field is being typed into
         let commands = !ctrl && !alt && !(self.mode == Mode::Search && self.typing);
         match k.code {
@@ -297,9 +436,16 @@ impl App {
                 }
             }
             KeyCode::Char('w') if ctrl && self.active.is_some() && !(self.mode == Mode::Search && self.typing) => {
-                self.close_tab()
+                let unsaved = self.active.and_then(|i| self.tabs.get(i)).is_some_and(Tab::dirty);
+                if unsaved && asked != Some(Pending::Close) {
+                    self.pending = Some(Pending::Close);
+                    self.message = Some("unsaved: Ctrl+S saves, Ctrl+W again closes without saving".into());
+                } else {
+                    self.close_tab()
+                }
             }
             KeyCode::Char('t') if commands => self.keep_tab(),
+            KeyCode::Char('m') if commands => return self.external(),
             // On a tab the file is the subject, whatever the tree is on.
             KeyCode::Right if self.active.is_some() && self.line_cursor.is_none() => self.enter_preview(),
             KeyCode::Char('l') if commands && self.active.is_some() && self.line_cursor.is_none() => {
@@ -307,7 +453,7 @@ impl App {
             }
             KeyCode::Enter if self.active.is_some() && self.line_cursor.is_none() => {
                 let (path, _) = self.selected()?;
-                return Some(Action::Open(Target { path, line: self.preview_scroll + 1, pattern: None }));
+                return Some(self.edit_at(path, self.preview_scroll, None));
             }
             _ => return None,
         }
@@ -324,6 +470,7 @@ impl App {
             tab.scroll = self.preview_scroll;
             tab.line = self.line_cursor;
         }
+        self.editing = false;
         self.active = to;
         self.line_cursor = None;
         if let Some(tab) = to.and_then(|i| self.tabs.get(i)) {
@@ -347,7 +494,7 @@ impl App {
     /// Open `path` in a tab of its own, or go to the tab it already has.
     pub fn open_tab(&mut self, path: PathBuf) {
         let i = self.tabs.iter().position(|t| t.path == path).unwrap_or_else(|| {
-            self.tabs.push(Tab { path, scroll: 0, line: None });
+            self.tabs.push(Tab { path, scroll: 0, line: None, editor: None });
             self.tabs.len() - 1
         });
         self.switch_tab(Some(i));
@@ -378,7 +525,10 @@ impl App {
         // search (where it is the previous hit).
         if matches!(k.code, KeyCode::Char('p' | 'P')) && (alt || (ctrl && self.mode == Mode::Browse)) {
             self.picker = Some(Picker::new(&self.root, self.tree.hidden));
-            self.line_cursor = None;
+            self.editing = false;
+            if self.active.is_none() {
+                self.line_cursor = None;
+            }
             return Action::None;
         }
         // Ctrl+Shift+B hides or shows the left pane; Ctrl+Shift+E shows the
@@ -446,9 +596,8 @@ impl App {
             KeyCode::Char('h') if browse => self.line_cursor = None,
             KeyCode::Enter => {
                 let (path, _) = self.selected()?;
-                let line = self.line_cursor? + 1;
-                let pattern = (!browse).then(|| self.query.pattern());
-                return Some(Action::Open(Target { path, line, pattern }));
+                let pattern = (self.mode == Mode::Search).then(|| self.query.pattern());
+                return Some(self.edit_at(path, self.line_cursor?, pattern));
             }
             // Typing goes back to the search box.
             _ => return None,
@@ -517,6 +666,43 @@ impl App {
     /// Files may have changed (an editor, a checkout in ggd): read them again.
     pub fn forget_files(&mut self) {
         self.cache.clear();
+        // Unedited text of a file that changed is read again when wanted.
+        for tab in &mut self.tabs {
+            if tab.editor.as_ref().is_some_and(|e| !e.dirty && e.stale()) {
+                tab.editor = None;
+            }
+        }
+        self.editing &= self.active.and_then(|i| self.tabs.get(i)).is_some_and(|t| t.editor.is_some());
+    }
+
+    /// The text to draw for `path`: the active tab's while it is edited
+    /// there, else the file's, coloured down to `upto`.
+    pub fn view_doc(&mut self, path: &Path, upto: usize) -> &Doc {
+        let edited = self.active.and_then(|i| self.tabs.get(i)).is_some_and(|t| t.path == path && t.editor.is_some());
+        if !edited || self.picker.is_some() {
+            return self.doc(path, upto);
+        }
+        let App { tabs, active, colours, .. } = self;
+        let editor = tabs[active.expect("checked")].editor.as_mut().expect("checked");
+        editor.doc.colour_upto(upto, colours);
+        &editor.doc
+    }
+
+    /// Where the typing cursor is, for drawing: (row, col), the selection,
+    /// and the first column shown once the cursor fits in `width` columns.
+    #[allow(clippy::type_complexity)]
+    pub fn edit_view(&mut self, width: usize) -> Option<((usize, usize), Option<((usize, usize), (usize, usize))>, usize)> {
+        if !self.editing || self.picker.is_some() {
+            return None;
+        }
+        let editor = self.editor()?;
+        let (row, col) = editor.cursor();
+        if col < editor.hscroll {
+            editor.hscroll = col;
+        } else if width > 0 && col >= editor.hscroll + width {
+            editor.hscroll = col + 1 - width;
+        }
+        Some(((row, col), editor.selection(), editor.hscroll))
     }
 
     /// Pick a line in the preview: the top one on screen, or the hit's.
@@ -585,9 +771,7 @@ impl App {
                             self.tree.collapse(i);
                         }
                     }
-                    Some(e) => {
-                        return Action::Open(Target { path: e.path.clone(), line: self.preview_scroll + 1, pattern: None });
-                    }
+                    Some(e) => return self.edit_at(e.path.clone(), self.preview_scroll, None),
                     None => {}
                 }
             }
@@ -611,8 +795,7 @@ impl App {
             KeyCode::Right => self.enter_preview(),
             KeyCode::Enter => {
                 if let Some((path, Some(line))) = self.selected() {
-                    let pattern = Some(self.query.pattern());
-                    return Action::Open(Target { path, line, pattern });
+                    return self.edit_at(path, line - 1, Some(self.query.pattern()));
                 }
             }
             KeyCode::Esc => {
@@ -747,7 +930,13 @@ impl App {
             MouseEventKind::Up(MouseButton::Left) if self.dragging => self.dragging = false,
             MouseEventKind::Down(MouseButton::Left) if in_preview && m.row >= self.preview_top => {
                 let line = self.preview_scroll + (m.row - self.preview_top) as usize;
-                if self.selected().is_some_and(|(p, _)| !p.is_dir()) {
+                if self.editing {
+                    let x = m.column.saturating_sub(self.text_x) as usize;
+                    if let Some(editor) = self.editor() {
+                        editor.go_to(line, x + editor.hscroll);
+                    }
+                    self.follow_editor();
+                } else if self.selected().is_some_and(|(p, _)| !p.is_dir()) {
                     self.line_cursor = Some(line);
                     self.follow_cursor = true;
                 }
@@ -853,13 +1042,50 @@ mod tests {
             app.key(key(KeyCode::Char(c)));
         }
         settle(&mut app);
-        match app.key(key(KeyCode::Enter)) {
+        // Enter types in the file at the hit; Esc, then m takes it to micro
+        assert!(matches!(app.key(key(KeyCode::Enter)), Action::None));
+        assert!(app.editing && app.line_cursor == Some(1));
+        app.key(key(KeyCode::Esc));
+        match app.key(key(KeyCode::Char('m'))) {
             Action::Open(t) => {
                 assert_eq!(t.line, 2);
                 assert_eq!(t.pattern.as_deref(), Some("(?i)enr"));
             }
             _ => panic!("expected Open"),
         }
+    }
+
+    #[test]
+    fn editing_in_the_pane_saves_and_asks_before_losing_text() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("a.py");
+        std::fs::write(&file, "x = 1\ny = 2\n").unwrap();
+        std::fs::write(d.path().join("tabs.mk"), "a:\n\tb\n").unwrap();
+        let mut app = App::new(d.path().to_path_buf());
+        app.key(key(KeyCode::Right)); // into a.py
+        app.key(key(KeyCode::Down));
+        app.key(key(KeyCode::Enter)); // type on line 2
+        assert!(app.editing && app.tabs.len() == 1, "the edited file is a tab");
+        app.key(key(KeyCode::End));
+        app.key(key(KeyCode::Char('0')));
+        assert!(app.tabs[0].dirty());
+        // q is a letter while typing; Ctrl+Q asks, as does Ctrl+W after Esc
+        app.key(key(KeyCode::Char('q')));
+        assert!(matches!(app.key(ctrl('q')), Action::None));
+        assert!(app.message.as_deref().is_some_and(|m| m.contains("unsaved")));
+        app.key(key(KeyCode::Esc));
+        app.key(ctrl('w'));
+        assert_eq!(app.tabs.len(), 1, "not closed on the first Ctrl+W");
+        app.key(ctrl('s'));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "x = 1\ny = 20q\n");
+        assert!(!app.tabs[0].dirty() && app.notice.as_deref() == Some("saved"));
+        app.key(ctrl('w'));
+        assert!(app.tabs.is_empty());
+        assert!(matches!(app.key(ctrl('q')), Action::Quit));
+        // a file csf would not write back exactly goes to the editor program
+        app.key(key(KeyCode::Down));
+        assert!(matches!(app.key(key(KeyCode::Enter)), Action::Open(_)));
+        assert!(app.notice.as_deref().is_some_and(|n| n.contains("tab characters")));
     }
 
     fn ctrl(c: char) -> KeyEvent {
@@ -890,7 +1116,7 @@ mod tests {
         assert_eq!(app.line_cursor, Some(0));
         app.key(key(KeyCode::Down));
         app.key(key(KeyCode::Down));
-        match app.key(key(KeyCode::Enter)) {
+        match app.key(key(KeyCode::Char('m'))) {
             Action::Open(t) => assert_eq!((t.line, t.pattern), (3, None)),
             _ => panic!("expected Open"),
         }
@@ -1016,9 +1242,9 @@ mod tests {
         assert_eq!(app.active, Some(1));
         app.key(ctrl('w'));
         assert_eq!((app.tabs.len(), app.active), (1, Some(0)), "closing goes to the tab on the left");
-        match app.key(key(KeyCode::Enter)) {
+        match app.key(key(KeyCode::Char('m'))) {
             Action::Open(t) => assert!(t.path.ends_with("a.sql") && t.line == 3),
-            _ => panic!("Enter on a tab opens that file at the cursor"),
+            _ => panic!("m on a tab opens that file at the cursor in the editor program"),
         }
         app.key(ctrl('w'));
         assert_eq!((app.tabs.len(), app.active), (0, None));

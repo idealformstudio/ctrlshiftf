@@ -34,9 +34,27 @@ to one, Ctrl+W closes it. A tab has the keyboard: ↑ ↓ move in its file,
 which remembers where you were. ← or Ctrl+Shift+E hand the keyboard back to
 the tree, Ctrl+Shift+F to the search.
 
-**Enter** opens the editor at the line: `$VISUAL`, else `$EDITOR`, else
-micro. micro also gets the search, so the match is highlighted when it
-opens. Quit the editor and you are back where you were.
+**Editing.** Enter on a file puts the cursor in it, on the line you were
+on, and you type. The file becomes a tab, with a dot while it has unsaved
+text. It is for the quick fix where you are reading, not a second editor:
+
+| Key | |
+|---|---|
+| Ctrl+S | save |
+| Ctrl+Z / Ctrl+Y | undo / redo |
+| Shift+arrows, Ctrl+A | select, select all |
+| Ctrl+C / Ctrl+X / Ctrl+V | copy / cut / paste, with the system clipboard |
+| Ctrl+←/→, Home/End, PgUp/PgDn | by word, line, page |
+| Esc | stop typing; the text stays in the tab |
+
+Saving writes a temporary file and renames it over the old one. If the file
+changed on disk since you opened it, csf says so and saves only on a second
+Ctrl+S. Closing a tab or quitting with unsaved text asks first.
+
+`m` opens the file in your editor program instead: `$VISUAL`, else
+`$EDITOR`, else micro, at the line, and micro also gets the search so the
+match is highlighted. Files csf could not write back exactly as they were
+(tab characters, not UTF-8) open there on Enter too.
 
 | Key | Browse | Search |
 |---|---|---|
@@ -45,7 +63,8 @@ opens. Quit the editor and you are back where you were.
 | ← (h) | close folder, or go to its parent | |
 | Tab / Shift+Tab | | down / up: search text, files field, then file by file |
 | Alt+↓ / Alt+↑ | | next / previous file |
-| Enter | open the file in the editor | open the editor at the hit |
+| Enter | type in the file | type in the file at the hit |
+| m | the file in the editor program | same, at the hit |
 | Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
 | Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
@@ -59,7 +78,7 @@ opens. Quit the editor and you are back where you were.
 | PgUp PgDn, Shift+J K, wheel | scroll the preview | scroll the preview |
 | . | show hidden files | |
 | Esc | | back to the tree |
-| q, Ctrl+C | quit | Ctrl+C quits |
+| q, Ctrl+Q, Ctrl+C | quit | Ctrl+Q quits |
 
 Tab walks down: the search text, the files field, then the results file by
 file. Shift+Tab walks back up the same way. In the results, letters navigate (`j` `k` `l`) instead

@@ -214,7 +214,9 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
         vec![Span::styled(format!(" {preview} "), style(app.active.is_none()).add_modifier(Modifier::ITALIC))];
     for (i, tab) in app.tabs.iter().enumerate() {
         spans.push(Span::styled("│", dim()));
-        spans.push(Span::styled(format!(" {} {} ", i + 1, name(&tab.path)), style(app.active == Some(i))));
+        // a dot for text not saved yet
+        let unsaved = if tab.dirty() { "●" } else { "" };
+        spans.push(Span::styled(format!(" {} {}{unsaved} ", i + 1, name(&tab.path)), style(app.active == Some(i))));
     }
     spans.push(Span::styled("   Ctrl+PgUp/PgDn switch  Alt+1… go  Ctrl+W close", dim()));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -258,15 +260,20 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     let re = if app.mode == Mode::Search { app.query.regex() } else { None };
     let dark_focus = faint_bar();
     // Clamp the scroll and the picked line before colouring down to them.
-    let len = app.doc(&path, 0).lines.len();
+    let len = app.view_doc(&path, 0).lines.len();
     let last = len.saturating_sub(1);
+    let width = len.to_string().len().max(3);
+    app.text_x = body.x + width as u16 + 1;
+    let text_width = (body.width as usize).saturating_sub(width + 1);
+    // While typing: the cursor, the selection, the first column shown.
+    let typing = app.edit_view(text_width);
     app.preview_scroll = app.preview_scroll.min(last);
     if let Some(c) = app.line_cursor {
         let c = c.min(last);
         if app.follow_cursor {
             follow(&mut app.preview_scroll, c, h);
             app.line_cursor = Some(c);
-        } else {
+        } else if typing.is_none() {
             // Scrolled: the picked line stays on screen.
             app.line_cursor = Some(c.clamp(app.preview_scroll, (app.preview_scroll + h).saturating_sub(1).min(last)));
         }
@@ -274,35 +281,75 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     let scroll = app.preview_scroll;
     let picked = app.line_cursor;
     let picked_style = Style::default().bg(Color::Indexed(if crate::highlight::prefers_dark_cached() { 24 } else { 153 }));
-    let doc = app.doc(&path, scroll + h);
+    let doc = app.view_doc(&path, scroll + h);
     if let Some(note) = &doc.note {
         f.render_widget(Paragraph::new(Line::styled(note.clone(), dim())), body);
         return;
     }
-    let width = doc.lines.len().to_string().len().max(3);
     let lines: Vec<Line> = (scroll..(scroll + h).min(doc.lines.len()))
         .map(|i| {
             let pieces = doc.pieces(i);
-            let marks: Vec<(usize, usize)> =
-                re.as_ref().map(|r| r.find_iter(&doc.lines[i]).map(|m| (m.start(), m.end())).collect()).unwrap_or_default();
-            let gutter = if picked == Some(i) {
-                Span::styled(format!("{:>width$}▶", i + 1), Style::default().add_modifier(Modifier::BOLD))
-            } else {
-                Span::styled(format!("{:>width$} ", i + 1), dim())
+            let text = &doc.lines[i];
+            let Some((_, selection, hscroll)) = typing else {
+                // reading: search matches marked, the picked line barred
+                let marks: Vec<(usize, usize)> =
+                    re.as_ref().map(|r| r.find_iter(text).map(|m| (m.start(), m.end())).collect()).unwrap_or_default();
+                let gutter = if picked == Some(i) {
+                    Span::styled(format!("{:>width$}▶", i + 1), Style::default().add_modifier(Modifier::BOLD))
+                } else {
+                    Span::styled(format!("{:>width$} ", i + 1), dim())
+                };
+                let mut spans = vec![gutter];
+                spans.extend(overlay(&pieces, &marks, mark()));
+                let line = Line::from(spans);
+                return if picked == Some(i) {
+                    line.style(picked_style)
+                } else if focus == Some(i + 1) {
+                    line.style(dark_focus)
+                } else {
+                    line
+                };
             };
-            let mut spans = vec![gutter];
-            spans.extend(overlay(&pieces, &marks, mark()));
-            let line = Line::from(spans);
-            if picked == Some(i) {
-                line.style(picked_style)
-            } else if focus == Some(i + 1) {
-                line.style(dark_focus)
-            } else {
-                line
-            }
+            // typing: the selection shown, long lines shifted to the cursor
+            let byte = |col: usize| text.char_indices().nth(col).map_or(text.len(), |(b, _)| b);
+            let marks: Vec<(usize, usize)> = selection
+                .filter(|((r0, _), (r1, _))| (*r0..=*r1).contains(&i))
+                .map(|((r0, c0), (r1, c1))| (if i == r0 { byte(c0) } else { 0 }, if i == r1 { byte(c1) } else { text.len() }))
+                .into_iter()
+                .collect();
+            let number = if picked == Some(i) { Style::default().add_modifier(Modifier::BOLD) } else { dim() };
+            let mut spans = vec![Span::styled(format!("{:>width$} ", i + 1), number)];
+            spans.extend(clip(overlay(&pieces, &marks, selected()), hscroll, text_width));
+            Line::from(spans)
         })
         .collect();
     f.render_widget(Paragraph::new(lines), body);
+    if let Some(((row, col), _, hscroll)) = typing {
+        if (scroll..scroll + h).contains(&row) {
+            let x = app.text_x + (col - hscroll) as u16;
+            f.set_cursor_position((x.min(body.right().saturating_sub(1)), body.y + (row - scroll) as u16));
+        }
+    }
+}
+
+/// `spans` from character `skip` on, at most `width` characters.
+fn clip(spans: Vec<Span<'static>>, mut skip: usize, mut width: usize) -> Vec<Span<'static>> {
+    let mut out = vec![];
+    for span in spans {
+        let chars = span.content.chars().count();
+        if skip >= chars {
+            skip -= chars;
+            continue;
+        }
+        let text: String = span.content.chars().skip(skip).take(width).collect();
+        skip = 0;
+        width -= text.chars().count();
+        out.push(Span::styled(text, span.style));
+        if width == 0 {
+            break;
+        }
+    }
+    out
 }
 
 /// The file picker: a box at the top centre, over the panes.
@@ -346,22 +393,26 @@ fn draw_picker(f: &mut Frame, app: &mut App) {
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let line = if let Some(m) = &app.message {
         Line::styled(m.clone(), Style::default().fg(Color::Red))
+    } else if let Some(n) = &app.notice {
+        Line::styled(n.clone(), Style::default().fg(Color::Green))
     } else {
         let hints = if app.picker.is_some() {
             "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab, the tree follows  Esc cancel"
+        } else if app.editing {
+            "typing  Ctrl+S save  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing"
         } else if app.line_cursor.is_some() && app.active.is_some() {
-            "↑↓ move in the file  Enter edit here  Shift+↑↓ scroll  Ctrl+PgUp/PgDn tabs  Ctrl+W close  ← or Ctrl+Shift+E to the tree  Ctrl+Shift+F search"
+            "↑↓ move in the file  Enter type here  m micro  Shift+↑↓ scroll  Ctrl+PgUp/PgDn tabs  Ctrl+W close  ← or Ctrl+Shift+E to the tree  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
-            "↑↓ pick line  Enter edit at this line  ← back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
+            "↑↓ pick line  Enter type here  m micro  ← back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {
-            "→ back into the file  Enter edit  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P file"
+            "→ back into the file  Enter type in it  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P file"
         } else {
             match (app.mode, app.sidebar) {
-            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
+            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
-            (Mode::Search, true) => "↑↓ jk hits  Tab next file  → l into file  Enter edit  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
-            (Mode::Browse, false) => "↑↓ scroll  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
-            (Mode::Search, false) => "↑↓ hits  → into file  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
+            (Mode::Search, true) => "↑↓ jk hits  Tab next file  → l into file  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
+            (Mode::Browse, false) => "↑↓ scroll  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
+            (Mode::Search, false) => "↑↓ hits  → into file  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
             }
         };
         Line::styled(hints, dim())

@@ -18,6 +18,9 @@ use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
 /// Larger files are not shown, longer ones are shown without colour.
 const MAX_BYTES: u64 = 5 << 20;
 const MAX_COLOURED_LINES: usize = 50_000;
+/// The colouring state is kept every this many lines, so an edit recolours
+/// from the checkpoint above it and not from the top of the file.
+const STRIDE: usize = 100;
 
 pub struct Colours {
     syntaxes: SyntaxSet,
@@ -74,13 +77,15 @@ pub struct Doc {
     /// Coloured pieces of the first `styled.len()` lines.
     styled: Vec<Vec<(Style, String)>>,
     state: Option<(ParseState, HighlightState)>,
+    /// `checkpoints[k]` is the state before line `k * STRIDE`.
+    checkpoints: Vec<(ParseState, HighlightState)>,
     /// Shown instead of the text: binary, too large, unreadable.
     pub note: Option<String>,
 }
 
 impl Doc {
     pub fn load(path: &Path, colours: &Colours) -> Doc {
-        let note = |n: String| Doc { lines: vec![], styled: vec![], state: None, note: Some(n) };
+        let note = |n: String| Doc { lines: vec![], styled: vec![], state: None, checkpoints: vec![], note: Some(n) };
         match std::fs::metadata(path) {
             Ok(m) if m.len() > MAX_BYTES => return note(format!("{} MB, too large to show", m.len() >> 20)),
             Err(e) => return note(e.to_string()),
@@ -108,7 +113,7 @@ impl Doc {
             let hl = Highlighter::new(&colours.theme);
             (ParseState::new(s), HighlightState::new(&hl, ScopeStack::new()))
         });
-        Doc { lines, styled: vec![], state, note: None }
+        Doc { lines, styled: vec![], state, checkpoints: vec![], note: None }
     }
 
     /// Colour lines up to (not including) `upto`.
@@ -117,7 +122,11 @@ impl Doc {
         let Some((parse, hstate)) = self.state.as_mut() else { return };
         let hl = Highlighter::new(&colours.theme);
         while self.styled.len() < upto {
-            let line = format!("{}\n", self.lines[self.styled.len()]);
+            let at = self.styled.len();
+            if at % STRIDE == 0 && self.checkpoints.len() == at / STRIDE {
+                self.checkpoints.push((parse.clone(), hstate.clone()));
+            }
+            let line = format!("{}\n", self.lines[at]);
             let Ok(ops) = parse.parse_line(&line, &colours.syntaxes) else {
                 self.state = None;
                 return;
@@ -127,6 +136,23 @@ impl Doc {
                 .filter(|(_, t)| !t.is_empty())
                 .collect();
             self.styled.push(pieces);
+        }
+    }
+
+    /// Take the text as edited: `lines` replaces what differs, and colours
+    /// from the first changed line down are done again when next shown.
+    pub fn sync(&mut self, lines: &[String]) {
+        let same = self.lines.iter().zip(lines).take_while(|(a, b)| a == b).count();
+        if same == lines.len() && same == self.lines.len() {
+            return;
+        }
+        self.lines.truncate(same);
+        self.lines.extend_from_slice(&lines[same..]);
+        let k = same / STRIDE;
+        if let Some(checkpoint) = self.checkpoints.get(k).cloned() {
+            self.styled.truncate(k * STRIDE);
+            self.state = self.state.as_ref().map(|_| checkpoint);
+            self.checkpoints.truncate(k + 1);
         }
     }
 
@@ -236,6 +262,28 @@ mod tests {
         doc.colour_upto(1, &c);
         assert!(doc.pieces(0).len() > 1, "first line coloured in pieces");
         assert_eq!(doc.pieces(1).len(), 1, "second line not coloured yet");
+    }
+
+    #[test]
+    fn an_edit_recolours_from_its_checkpoint() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("x.py");
+        let text: String = (0..250).map(|i| format!("x{i} = 1\n")).collect();
+        std::fs::write(&p, text).unwrap();
+        let c = Colours::new();
+        let mut doc = Doc::load(&p, &c);
+        doc.colour_upto(250, &c);
+        let mut lines = doc.lines.clone();
+        lines[230] = "s = \"\"\"open string".into();
+        doc.sync(&lines);
+        assert_eq!(doc.styled.len(), 200, "kept down to the checkpoint above the edit");
+        doc.colour_upto(250, &c);
+        let green = Style::default().fg(Color::Indexed(2));
+        assert!(doc.pieces(240).iter().all(|(s, _)| *s == green), "the open string runs on below");
+        assert!(doc.pieces(229).iter().any(|(s, _)| *s != green));
+        lines.truncate(10);
+        doc.sync(&lines);
+        assert_eq!((doc.lines.len(), doc.styled.len()), (10, 0));
     }
 
     #[test]

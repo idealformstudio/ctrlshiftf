@@ -1,4 +1,6 @@
 mod app;
+mod clipboard;
+mod edit;
 mod editor;
 mod highlight;
 mod picker;
@@ -17,7 +19,8 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::{Hide, MoveTo, Show};
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, KeyboardEnhancementFlags,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyEventKind,
+    KeyboardEnhancementFlags,
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
@@ -68,7 +71,7 @@ fn csf() -> Result<()> {
 fn enter() -> Result<bool> {
     enable_raw_mode()?;
     let enhanced = supports_keyboard_enhancement().unwrap_or(false);
-    execute!(stdout(), EnterAlternateScreen, EnableMouseCapture, Hide)?;
+    execute!(stdout(), EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste, Hide)?;
     if enhanced {
         execute!(stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
     }
@@ -79,7 +82,7 @@ fn leave(enhanced: bool) {
     if enhanced {
         let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
     }
-    let _ = execute!(stdout(), DisableMouseCapture, Show, LeaveAlternateScreen);
+    let _ = execute!(stdout(), DisableBracketedPaste, DisableMouseCapture, Show, LeaveAlternateScreen);
     let _ = disable_raw_mode();
 }
 
@@ -88,11 +91,11 @@ fn with_terminal_released<T>(terminal: &mut Term, enhanced: bool, f: impl FnOnce
     if enhanced {
         let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
     }
-    let _ = execute!(stdout(), DisableMouseCapture, Clear(ClearType::All), MoveTo(0, 0), Show);
+    let _ = execute!(stdout(), DisableBracketedPaste, DisableMouseCapture, Clear(ClearType::All), MoveTo(0, 0), Show);
     let _ = disable_raw_mode();
     let out = f();
     let _ = enable_raw_mode();
-    let _ = execute!(stdout(), EnterAlternateScreen, EnableMouseCapture, Hide);
+    let _ = execute!(stdout(), EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste, Hide);
     if enhanced {
         let _ = execute!(stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
     }
@@ -112,6 +115,10 @@ fn run(terminal: &mut Term, app: &mut app::App, enhanced: bool) -> Result<()> {
         let action = match event::read()? {
             Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),
             Event::Mouse(m) => app.mouse(m),
+            Event::Paste(text) => {
+                app.paste(&text);
+                app::Action::None
+            }
             _ => app::Action::None,
         };
         match action {

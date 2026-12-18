@@ -5,7 +5,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
 use crate::app::{App, Mode, Row};
 use crate::highlight::overlay;
@@ -26,6 +26,11 @@ fn selected() -> Style {
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    draw_panes(f, app);
+    draw_picker(f, app);
+}
+
+fn draw_panes(f: &mut Frame, app: &mut App) {
     let [main, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
     app.main_area = main;
     if !app.sidebar {
@@ -277,15 +282,55 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(lines), body);
 }
 
+/// The file picker: a box at the top centre, over the panes.
+fn draw_picker(f: &mut Frame, app: &mut App) {
+    let Some(picker) = app.picker.as_mut() else { return };
+    let screen = f.area();
+    let width = screen.width.saturating_sub(4).min(90);
+    let height = screen.height.saturating_sub(3).min(16);
+    if width < 20 || height < 4 {
+        return;
+    }
+    let area = Rect { x: screen.x + (screen.width - width) / 2, y: screen.y, width, height };
+    f.render_widget(Clear, area);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(Color::Blue))
+        .title(format!(" go to file  {}/{} ", picker.len(), picker.total()));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let [input, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(picker.query.clone(), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled("▏", Style::default().fg(Color::Blue)),
+        ])),
+        input,
+    );
+    let h = list.height as usize;
+    follow(&mut picker.offset, picker.cursor, h);
+    let lines: Vec<Line> = (picker.offset..picker.offset + h)
+        .filter_map(|row| Some((row, picker.get(row)?)))
+        .map(|(row, file)| {
+            // the folder dim, the file's own name plain
+            let cut = file.rfind('/').map_or(0, |i| i + 1);
+            let line = Line::from(vec![Span::styled(file[..cut].to_string(), dim()), Span::raw(file[cut..].to_string())]);
+            if row == picker.cursor { line.style(selected()) } else { line }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), list);
+}
+
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let line = if let Some(m) = &app.message {
         Line::styled(m.clone(), Style::default().fg(Color::Red))
     } else {
-        let hints = if app.line_cursor.is_some() {
+        let hints = if app.picker.is_some() {
+            "words of the path, *.py, !not  ↑↓ choose  Enter open, the tree follows  Esc cancel"
+        } else if app.line_cursor.is_some() {
             "↑↓ pick line  Enter edit at this line  ← back  Shift+↑↓ scroll  click a line to pick it"
         } else {
             match (app.mode, app.sidebar) {
-            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
+            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
             (Mode::Search, true) => "↑↓ jk hits  Tab next file  → l into file  Enter edit  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",

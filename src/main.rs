@@ -1,6 +1,7 @@
 mod app;
 mod editor;
 mod highlight;
+mod picker;
 mod search;
 mod tree;
 mod ui;

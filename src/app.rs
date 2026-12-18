@@ -8,6 +8,7 @@ use ratatui::layout::{Position, Rect};
 
 use crate::editor::Target;
 use crate::highlight::{Colours, Doc};
+use crate::picker::Picker;
 use crate::search::{FileHits, Msg, Query, Searcher};
 use crate::tree::Tree;
 
@@ -37,6 +38,8 @@ pub enum Row {
 pub struct App {
     pub root: PathBuf,
     pub mode: Mode,
+    /// The file picker, while it is open over everything else.
+    pub picker: Option<Picker>,
     /// The left pane (tree or search); Ctrl+B hides it for a full-width file.
     pub sidebar: bool,
     /// Its width in percent; Alt+Left/Right or dragging the divider.
@@ -93,6 +96,7 @@ impl App {
             tree: Tree::new(root.clone(), false),
             root,
             mode: Mode::Browse,
+            picker: None,
             sidebar: true,
             sidebar_pct: 30,
             dragging: false,
@@ -184,6 +188,10 @@ impl App {
 
     /// The selected file or folder, and the hit's line in search mode.
     pub fn selected(&self) -> Option<(PathBuf, Option<usize>)> {
+        // The picker's file shows while it is open.
+        if let Some(file) = self.picker.as_ref().and_then(Picker::selected) {
+            return Some((self.root.join(file), None));
+        }
         match self.mode {
             Mode::Browse => self.tree.entries.get(self.tree_cursor).map(|e| (e.path.clone(), None)),
             // Until there is a hit, the file from the tree stays in view.
@@ -237,6 +245,17 @@ impl App {
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         if ctrl && matches!(k.code, KeyCode::Char('c')) {
             return Action::Quit;
+        }
+        if self.picker.is_some() {
+            self.picker_key(k, ctrl, alt);
+            return Action::None;
+        }
+        // Ctrl+Shift+P, go to file: Alt+P anywhere, Ctrl+P outside the
+        // search (where it is the previous hit).
+        if matches!(k.code, KeyCode::Char('p' | 'P')) && (alt || (ctrl && self.mode == Mode::Browse)) {
+            self.picker = Some(Picker::new(&self.root, self.tree.hidden));
+            self.line_cursor = None;
+            return Action::None;
         }
         // Ctrl+Shift+B hides or shows the left pane; Ctrl+Shift+E shows the
         // tree, Ctrl+Shift+F the search, in that pane. Terminals send these
@@ -317,6 +336,36 @@ impl App {
         if let Some(c) = self.line_cursor.as_mut() {
             *c = c.saturating_add_signed(by);
             self.follow_cursor = true;
+        }
+    }
+
+    fn picker_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) {
+        let Some(picker) = self.picker.as_mut() else { return };
+        match k.code {
+            KeyCode::Esc => self.picker = None,
+            // The tree follows: open the folders down to the file.
+            KeyCode::Enter => {
+                let chosen = picker.selected().map(|f| self.root.join(f));
+                self.picker = None;
+                if let Some(path) = chosen {
+                    self.mode = Mode::Browse;
+                    if let Some(i) = self.tree.reveal(&path) {
+                        self.tree_cursor = i;
+                    }
+                }
+            }
+            KeyCode::Up => picker.move_by(-1),
+            KeyCode::Down => picker.move_by(1),
+            KeyCode::Char('p') if ctrl => picker.move_by(-1),
+            KeyCode::Char('n') if ctrl => picker.move_by(1),
+            KeyCode::PageUp => picker.move_by(-10),
+            KeyCode::PageDown => picker.move_by(10),
+            KeyCode::Char('u') if ctrl => picker.edit(String::clear),
+            KeyCode::Backspace => picker.edit(|q| {
+                q.pop();
+            }),
+            KeyCode::Char(c) if !ctrl && !alt => picker.edit(|q| q.push(c)),
+            _ => {}
         }
     }
 
@@ -554,6 +603,9 @@ impl App {
     // ---- mouse ---------------------------------------------------------
 
     pub fn mouse(&mut self, m: MouseEvent) -> Action {
+        if self.picker.is_some() {
+            return Action::None;
+        }
         let at = Position { x: m.column, y: m.row };
         let in_preview = self.preview_area.contains(at);
         let in_list = self.list_area.contains(at);
@@ -784,6 +836,26 @@ mod tests {
         assert!(app.typing && !app.in_files, "back in the search text");
         app.key(key(KeyCode::Char('j')));
         assert_eq!(app.query.text, "ordersj");
+    }
+
+    #[test]
+    fn picker_previews_and_enter_reveals_the_file_in_the_tree() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("src/sales")).unwrap();
+        std::fs::write(d.path().join("src/sales/input.py"), "x\n").unwrap();
+        std::fs::write(d.path().join("readme.md"), "x\n").unwrap();
+        let mut app = App::new(d.path().to_path_buf());
+        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT));
+        for c in "sales py".chars() {
+            app.key(key(KeyCode::Char(c)));
+        }
+        assert!(app.selected().unwrap().0.ends_with("src/sales/input.py"), "previewed while picking");
+        app.key(key(KeyCode::Enter));
+        assert!(app.picker.is_none());
+        assert_eq!(app.tree.entries[app.tree_cursor].name, "input.py");
+        app.key(ctrl('p'));
+        app.key(key(KeyCode::Esc));
+        assert_eq!(app.tree.entries[app.tree_cursor].name, "input.py", "Esc changes nothing");
     }
 
     #[test]

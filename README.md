@@ -22,6 +22,11 @@ search box. Results come in as you type, grouped by file, every match
 highlighted in the list and in the preview. Esc goes back to the tree with
 that file selected.
 
+**Go to file.** Ctrl+Shift+P drops a box from the top: type a few words of
+the path in any order (`sales py`, or `*.sql !test`, read like the search's
+files field), the highlighted file shows in the preview, Enter selects it
+and the tree opens down to it.
+
 **Enter** opens the editor at the line: `$VISUAL`, else `$EDITOR`, else
 micro. micro also gets the search, so the match is highlighted when it
 opens. Quit the editor and you are back where you were.
@@ -36,6 +41,7 @@ opens. Quit the editor and you are back where you were.
 | Enter | open the file in the editor | open the editor at the hit |
 | Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
+| Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
 | Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |
 | Ctrl+Shift+G (Alt+G) | [ggd](https://github.com/idealformstudio/gitgraphd) on this folder | same |
 | Alt+C, Alt+W, Alt+R | | match case, whole word, regex |
@@ -62,7 +68,7 @@ makes it exact, like ripgrep.
 
 Terminals send Ctrl+Shift+letter the same as Ctrl+letter (the old control
 codes have no room for Shift), and tmux keeps Ctrl+B for itself. So csf
-also takes Ctrl+F, Alt+E and Alt+B, and the terminal can send those for the
+also takes Ctrl+F, Alt+E, Alt+B, Alt+G and Alt+P, and the terminal can send those for the
 Ctrl+Shift keys. In Alacritty:
 
 ```toml
@@ -72,6 +78,7 @@ bindings = [
   { key = "E", mods = "Control|Shift", chars = "\u001be" },  # Alt+E
   { key = "B", mods = "Control|Shift", chars = "\u001bb" },  # Alt+B
   { key = "G", mods = "Control|Shift", chars = "\u001bg" },  # Alt+G
+  { key = "P", mods = "Control|Shift", chars = "\u001bp" },  # Alt+P
 ]
 ```
 

@@ -33,12 +33,7 @@ pub struct Query {
 impl Query {
     /// Is `path` (relative, `/`-separated) one the files field lets through?
     pub fn wants(&self, path: &str) -> bool {
-        let path = path.to_lowercase();
-        let hit = |word: &str| if word.contains('*') { glob(word, &path) } else { path.contains(word) };
-        self.files.to_lowercase().split_whitespace().all(|word| match word.strip_prefix('!') {
-            Some(not) => not.is_empty() || !hit(not),
-            None => hit(word),
-        })
+        path_matches(&self.files, path)
     }
 
     fn insensitive(&self) -> bool {
@@ -63,6 +58,19 @@ impl Query {
         }
         regex::Regex::new(&self.pattern()).ok()
     }
+}
+
+/// Does `path` pass `filter`? The filter is words that must all match the
+/// path, ignoring case: a plain word has to be in it (`gold/`), a word with
+/// `*` is a glob over the whole path (`*.py`), `!word` must not match. The
+/// files field and the file picker both read their text this way.
+pub fn path_matches(filter: &str, path: &str) -> bool {
+    let path = path.to_lowercase();
+    let hit = |word: &str| if word.contains('*') { glob(word, &path) } else { path.contains(word) };
+    filter.to_lowercase().split_whitespace().all(|word| match word.strip_prefix('!') {
+        Some(not) => not.is_empty() || !hit(not),
+        None => hit(word),
+    })
 }
 
 /// Does `path` match `pattern`, where `*` stands for any run of characters?

@@ -146,7 +146,7 @@ pub fn prefers_dark_cached() -> bool {
     *DARK.get_or_init(prefers_dark)
 }
 
-/// Is the terminal background dark? Like gg: `CSF_THEME=light|dark` wins,
+/// Is the terminal background dark? Like ggd: `CSF_THEME=light|dark` wins,
 /// then GNOME's colour scheme, then macOS's appearance. Dark if unknown.
 pub fn prefers_dark() -> bool {
     match std::env::var("CSF_THEME").as_deref() {

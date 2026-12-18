@@ -3,7 +3,7 @@
 `csf`: read a codebase in the terminal. Browse it as a tree, search it the
 way VS Code's Ctrl+Shift+F does, and open your editor exactly at the hit.
 
-Sibling of [gg](https://github.com/idealformstudio/gitgraphd): one small binary,
+Sibling of [ggd](https://github.com/idealformstudio/gitgraphd): one small binary,
 no plugins, no language servers.
 
 ## Use
@@ -36,7 +36,7 @@ opens. Quit the editor and you are back where you were.
 | Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
 | Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |
-| Ctrl+Shift+G (Alt+G) | [gg](https://github.com/idealformstudio/gitgraphd) on this folder | same |
+| Ctrl+Shift+G (Alt+G) | [ggd](https://github.com/idealformstudio/gitgraphd) on this folder | same |
 | Alt+C, Alt+W, Alt+R | | match case, whole word, regex |
 | Ctrl+U, Ctrl+W | | clear the search, delete a word |
 | PgUp PgDn, Shift+J K, wheel | scroll the preview | scroll the preview |

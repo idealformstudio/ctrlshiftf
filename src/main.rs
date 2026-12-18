@@ -125,15 +125,15 @@ fn run(terminal: &mut Term, app: &mut app::App, enhanced: bool) -> Result<()> {
             app::Action::Git => {
                 let root = app.root.clone();
                 let status = with_terminal_released(terminal, enhanced, || {
-                    Command::new("gg").current_dir(&root).env("GG_FROM_CSF", "1").status()
+                    Command::new("ggd").current_dir(&root).env("GGD_FROM_CSF", "1").status()
                 })?;
-                // gg says which pane to come back to: 3 tree, 4 search.
+                // ggd says which pane to come back to: 3 tree, 4 search.
                 match status.map(|s| s.code()) {
-                    Err(_) => app.message = Some("gg is not installed: cargo install gitgraphd".into()),
+                    Err(_) => app.message = Some("ggd is not installed: cargo install gitgraphd".into()),
                     Ok(Some(3)) => app.show_tree(),
                     Ok(Some(4)) => app.show_search(),
                     Ok(Some(0)) | Ok(None) => {}
-                    Ok(Some(_)) => app.message = Some("gg could not open here (not a git repository?)".into()),
+                    Ok(Some(_)) => app.message = Some("ggd could not open here (not a git repository?)".into()),
                 }
                 app.forget_files();
             }

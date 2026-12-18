@@ -18,7 +18,7 @@ pub enum Action {
     None,
     Quit,
     Open(Target),
-    /// Open gg (gitgraphd) on this folder.
+    /// Open ggd (gitgraphd) on this folder.
     Git,
 }
 
@@ -244,9 +244,9 @@ impl App {
             self.show_search();
             return Action::None;
         }
-        // Ctrl+Shift+G, source control: gg. Back to it if it started csf.
+        // Ctrl+Shift+G, source control: ggd. Back to it if it started csf.
         if (ctrl || alt) && matches!(k.code, KeyCode::Char('g' | 'G')) {
-            return if std::env::var_os("CSF_FROM_GG").is_some() { Action::Quit } else { Action::Git };
+            return if std::env::var_os("CSF_FROM_GGD").is_some() { Action::Quit } else { Action::Git };
         }
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         if alt && matches!(k.code, KeyCode::Left | KeyCode::Right) {
@@ -321,7 +321,7 @@ impl App {
         self.start_search(None);
     }
 
-    /// Files may have changed (an editor, a checkout in gg): read them again.
+    /// Files may have changed (an editor, a checkout in ggd): read them again.
     pub fn forget_files(&mut self) {
         self.cache.clear();
     }

@@ -208,11 +208,17 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect, shown: &str) {
     // The tab on screen carries the file's path and line; the rest, names.
     let label = |on: bool, short: String| if on && app.picker.is_none() { shown.to_string() } else { short };
     let style = |on: bool| if on { selected().add_modifier(Modifier::BOLD) } else { Style::default() };
-    let on = app.active.is_none();
-    let preview = label(on, app.browsed().map(|(p, _)| name(&p)).unwrap_or_else(|| "preview".into()));
-    let mut spans = vec![Span::styled(format!(" {preview} "), style(on).add_modifier(Modifier::ITALIC))];
+    // While browsing, the browsed file leads the bar in italics; inside a
+    // tab only the kept files show.
+    let mut spans = vec![];
+    if app.active.is_none() {
+        let preview = label(true, app.browsed().map(|(p, _)| name(&p)).unwrap_or_default());
+        spans.push(Span::styled(format!(" {preview} "), style(true).add_modifier(Modifier::ITALIC)));
+    }
     for (i, tab) in app.tabs.iter().enumerate() {
-        spans.push(Span::styled("│", dim()));
+        if !spans.is_empty() {
+            spans.push(Span::styled("│", dim()));
+        }
         // a dot for text not saved yet
         let unsaved = if tab.dirty() { "●" } else { "" };
         let on = app.active == Some(i);

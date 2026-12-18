@@ -10,7 +10,6 @@ readme = "README.md"
 keywords = ["search", "tui", "ripgrep", "code", "explorer"]
 categories = ["command-line-utilities", "development-tools"]
 rust-version = "1.88"
-exclude = ["PLAN.md"]
 
 [[bin]]
 name = "csf"

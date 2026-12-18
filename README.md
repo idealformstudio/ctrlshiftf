@@ -27,6 +27,12 @@ the path in any order (`sales py`, or `*.sql !test`, read like the search's
 files field), the highlighted file shows in the preview, Enter selects it
 and the tree opens down to it.
 
+**Tabs.** The file pane normally previews whatever the tree or the search
+is on. `t` keeps that file open as a tab, and the file picker always opens
+one. Ctrl+PageDown and Ctrl+PageUp go round the tabs, Alt+1 to Alt+9 jump
+to one, Ctrl+W closes it. Each tab remembers where you were in the file;
+moving in the tree or the results takes you back to the preview.
+
 **Enter** opens the editor at the line: `$VISUAL`, else `$EDITOR`, else
 micro. micro also gets the search, so the match is highlighted when it
 opens. Quit the editor and you are back where you were.
@@ -42,6 +48,9 @@ opens. Quit the editor and you are back where you were.
 | Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
 | Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
+| t | keep the file as a tab | same, in the results |
+| Ctrl+PgDn / Ctrl+PgUp, Alt+1…9 | next / previous tab, tab by number | same |
+| Ctrl+W | close the tab | same, outside the search box |
 | Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |
 | Ctrl+Shift+G (Alt+G) | [ggd](https://github.com/idealformstudio/gitgraphd) on this folder | same |
 | Alt+C, Alt+W, Alt+R | | match case, whole word, regex |

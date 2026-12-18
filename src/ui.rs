@@ -201,9 +201,32 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(lines), list);
 }
 
+/// The preview first (italic: it follows the tree and the search), then the
+/// kept files, numbered as Alt+n reaches them, then the keys for all of it.
+fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
+    if area.height == 0 {
+        return;
+    }
+    let name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let style = |on: bool| if on { selected().add_modifier(Modifier::BOLD) } else { Style::default() };
+    let preview = app.browsed().map(|(p, _)| name(&p)).unwrap_or_else(|| "preview".into());
+    let mut spans =
+        vec![Span::styled(format!(" {preview} "), style(app.active.is_none()).add_modifier(Modifier::ITALIC))];
+    for (i, tab) in app.tabs.iter().enumerate() {
+        spans.push(Span::styled("│", dim()));
+        spans.push(Span::styled(format!(" {} {} ", i + 1, name(&tab.path)), style(app.active == Some(i))));
+    }
+    spans.push(Span::styled("   Ctrl+PgUp/PgDn switch  Alt+1… go  Ctrl+W close", dim()));
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
 fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     let area = Rect { x: area.x + 1, width: area.width.saturating_sub(1), ..area };
-    let [head, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    // The tab bar only takes a row once a file is kept open.
+    let bar = if app.tabs.is_empty() { 0 } else { 1 };
+    let [tabs, head, body] =
+        Layout::vertical([Constraint::Length(bar), Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    draw_tabs(f, app, tabs);
     app.preview_height = body.height as usize;
     app.preview_top = body.y;
     app.sync_preview();
@@ -325,14 +348,16 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         Line::styled(m.clone(), Style::default().fg(Color::Red))
     } else {
         let hints = if app.picker.is_some() {
-            "words of the path, *.py, !not  ↑↓ choose  Enter open, the tree follows  Esc cancel"
+            "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab, the tree follows  Esc cancel"
         } else if app.line_cursor.is_some() {
-            "↑↓ pick line  Enter edit at this line  ← back  Shift+↑↓ scroll  click a line to pick it"
+            "↑↓ pick line  Enter edit at this line  ← back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
+        } else if app.active.is_some() {
+            "→ into file  Enter edit  Shift+↑↓ scroll  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  ↑↓ back to browsing  Ctrl+Shift+P file"
         } else {
             match (app.mode, app.sidebar) {
-            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
+            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
-            (Mode::Search, true) => "↑↓ jk hits  Tab next file  → l into file  Enter edit  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
+            (Mode::Search, true) => "↑↓ jk hits  Tab next file  → l into file  Enter edit  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
             (Mode::Search, false) => "↑↓ hits  → into file  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
             }

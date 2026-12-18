@@ -35,11 +35,22 @@ pub enum Row {
     Hit(usize, usize),
 }
 
+/// A file kept open in the file pane, with its place in it.
+pub struct Tab {
+    pub path: PathBuf,
+    scroll: usize,
+    line: Option<usize>,
+}
+
 pub struct App {
     pub root: PathBuf,
     pub mode: Mode,
     /// The file picker, while it is open over everything else.
     pub picker: Option<Picker>,
+    /// Files kept open. The file pane shows `tabs[active]`, or with no
+    /// active tab the preview: whatever the tree or the search is on.
+    pub tabs: Vec<Tab>,
+    pub active: Option<usize>,
     /// The left pane (tree or search); Ctrl+B hides it for a full-width file.
     pub sidebar: bool,
     /// Its width in percent; Alt+Left/Right or dragging the divider.
@@ -97,6 +108,8 @@ impl App {
             root,
             mode: Mode::Browse,
             picker: None,
+            tabs: vec![],
+            active: None,
             sidebar: true,
             sidebar_pct: 30,
             dragging: false,
@@ -192,6 +205,14 @@ impl App {
         if let Some(file) = self.picker.as_ref().and_then(Picker::selected) {
             return Some((self.root.join(file), None));
         }
+        if let Some(tab) = self.active.and_then(|i| self.tabs.get(i)) {
+            return Some((tab.path.clone(), None));
+        }
+        self.browsed()
+    }
+
+    /// What the tree or the search is on: the preview tab's file.
+    pub fn browsed(&self) -> Option<(PathBuf, Option<usize>)> {
         match self.mode {
             Mode::Browse => self.tree.entries.get(self.tree_cursor).map(|e| (e.path.clone(), None)),
             // Until there is a hit, the file from the tree stays in view.
@@ -250,6 +271,107 @@ impl App {
             self.picker_key(k, ctrl, alt);
             return Action::None;
         }
+        if let Some(action) = self.tab_key(k, ctrl, alt) {
+            return action;
+        }
+        // Moving in the tree or the search shows that file: the preview tab.
+        let before = (self.mode, self.tree_cursor, self.res_cursor, self.generation);
+        let action = self.pane_key(k, ctrl, alt);
+        if before != (self.mode, self.tree_cursor, self.res_cursor, self.generation) {
+            self.switch_tab(None);
+        }
+        action
+    }
+
+    /// Keys for the tabs. None: not a tab key here.
+    fn tab_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) -> Option<Action> {
+        // letters are commands unless a search field is being typed into
+        let commands = !ctrl && !alt && !(self.mode == Mode::Search && self.typing);
+        match k.code {
+            KeyCode::PageDown if ctrl => self.cycle_tab(1),
+            KeyCode::PageUp if ctrl => self.cycle_tab(-1),
+            KeyCode::Char(c @ '1'..='9') if alt => {
+                let i = c as usize - '1' as usize;
+                if i < self.tabs.len() {
+                    self.switch_tab(Some(i));
+                }
+            }
+            KeyCode::Char('w') if ctrl && self.active.is_some() && !(self.mode == Mode::Search && self.typing) => {
+                self.close_tab()
+            }
+            KeyCode::Char('t') if commands => self.keep_tab(),
+            // On a tab the file is the subject, whatever the tree is on.
+            KeyCode::Right if self.active.is_some() && self.line_cursor.is_none() => self.enter_preview(),
+            KeyCode::Char('l') if commands && self.active.is_some() && self.line_cursor.is_none() => {
+                self.enter_preview()
+            }
+            KeyCode::Enter if self.active.is_some() && self.line_cursor.is_none() => {
+                let (path, _) = self.selected()?;
+                return Some(Action::Open(Target { path, line: self.preview_scroll + 1, pattern: None }));
+            }
+            _ => return None,
+        }
+        Some(Action::None)
+    }
+
+    /// Show tab `to`, or the preview with None, remembering where the
+    /// tab being left was.
+    fn switch_tab(&mut self, to: Option<usize>) {
+        if to == self.active {
+            return;
+        }
+        if let Some(tab) = self.active.and_then(|i| self.tabs.get_mut(i)) {
+            tab.scroll = self.preview_scroll;
+            tab.line = self.line_cursor;
+        }
+        self.active = to;
+        self.line_cursor = None;
+        if let Some(tab) = to.and_then(|i| self.tabs.get(i)) {
+            self.preview_scroll = tab.scroll;
+            self.line_cursor = tab.line;
+            self.follow_cursor = false;
+            self.preview_key = Some((tab.path.clone(), None));
+        }
+    }
+
+    /// Round the tabs: the preview, then each kept file.
+    fn cycle_tab(&mut self, by: isize) {
+        let stops = self.tabs.len() as isize + 1;
+        let at = self.active.map_or(0, |i| i as isize + 1);
+        let next = (at + by).rem_euclid(stops);
+        self.switch_tab((next > 0).then(|| next as usize - 1));
+    }
+
+    /// Open `path` in a tab of its own, or go to the tab it already has.
+    pub fn open_tab(&mut self, path: PathBuf) {
+        let i = self.tabs.iter().position(|t| t.path == path).unwrap_or_else(|| {
+            self.tabs.push(Tab { path, scroll: 0, line: None });
+            self.tabs.len() - 1
+        });
+        self.switch_tab(Some(i));
+    }
+
+    /// Keep the file in the preview as a tab, where it is scrolled to.
+    fn keep_tab(&mut self) {
+        if self.active.is_some() {
+            return;
+        }
+        let Some((path, _)) = self.browsed().filter(|(p, _)| !p.is_dir()) else { return };
+        let (scroll, line) = (self.preview_scroll, self.line_cursor);
+        self.open_tab(path);
+        (self.preview_scroll, self.line_cursor) = (scroll, line);
+    }
+
+    fn close_tab(&mut self) {
+        let Some(i) = self.active else { return };
+        self.active = None;
+        self.tabs.remove(i);
+        self.line_cursor = None;
+        // the tab to the left, or the preview
+        self.switch_tab(i.checked_sub(1));
+    }
+
+    fn pane_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) -> Action {
         // Ctrl+Shift+P, go to file: Alt+P anywhere, Ctrl+P outside the
         // search (where it is the previous hit).
         if matches!(k.code, KeyCode::Char('p' | 'P')) && (alt || (ctrl && self.mode == Mode::Browse)) {
@@ -352,6 +474,7 @@ impl App {
                     if let Some(i) = self.tree.reveal(&path) {
                         self.tree_cursor = i;
                     }
+                    self.open_tab(path);
                 }
             }
             KeyCode::Up => picker.move_by(-1),
@@ -853,9 +976,45 @@ mod tests {
         app.key(key(KeyCode::Enter));
         assert!(app.picker.is_none());
         assert_eq!(app.tree.entries[app.tree_cursor].name, "input.py");
+        assert_eq!((app.tabs.len(), app.active), (1, Some(0)), "the picker opens a tab");
         app.key(ctrl('p'));
         app.key(key(KeyCode::Esc));
         assert_eq!(app.tree.entries[app.tree_cursor].name, "input.py", "Esc changes nothing");
+    }
+
+    #[test]
+    fn tabs_open_switch_remember_and_close() {
+        let d = tempfile::tempdir().unwrap();
+        for f in ["a.sql", "b.sql", "c.sql"] {
+            std::fs::write(d.path().join(f), "1\n2\n3\n4\n").unwrap();
+        }
+        let mut app = App::new(d.path().to_path_buf());
+        let shown = |app: &App| app.selected().unwrap().0.file_name().unwrap().to_string_lossy().into_owned();
+        let ctrl_page = |code| KeyEvent::new(code, KeyModifiers::CONTROL);
+        app.key(key(KeyCode::Char('t'))); // keep a.sql
+        assert_eq!((app.tabs.len(), app.active), (1, Some(0)));
+        app.preview_scroll = 2;
+        app.key(key(KeyCode::Down)); // browsing goes back to the preview
+        assert_eq!((app.active, shown(&app).as_str()), (None, "b.sql"));
+        app.key(key(KeyCode::Char('t')));
+        app.key(key(KeyCode::Char('t'))); // already a tab: nothing new
+        assert_eq!(app.tabs.len(), 2);
+        app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
+        assert_eq!((shown(&app).as_str(), app.preview_scroll), ("a.sql", 2), "a tab remembers its place");
+        app.key(ctrl_page(KeyCode::PageDown));
+        assert_eq!(shown(&app), "b.sql");
+        app.key(ctrl_page(KeyCode::PageDown));
+        assert_eq!(app.active, None, "round to the preview");
+        app.key(ctrl_page(KeyCode::PageUp));
+        assert_eq!(app.active, Some(1));
+        app.key(ctrl('w'));
+        assert_eq!((app.tabs.len(), app.active), (1, Some(0)), "closing goes to the tab on the left");
+        match app.key(key(KeyCode::Enter)) {
+            Action::Open(t) => assert!(t.path.ends_with("a.sql") && t.line == 3),
+            _ => panic!("Enter on a tab opens that file"),
+        }
+        app.key(ctrl('w'));
+        assert_eq!((app.tabs.len(), app.active), (0, None));
     }
 
     #[test]

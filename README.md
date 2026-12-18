@@ -33,7 +33,7 @@ opens. Quit the editor and you are back where you were.
 | ← (h) | close folder, or go to its parent | |
 | Tab | | between the search text and the files field |
 | Alt+↓ / Alt+↑ | | next / previous file |
-| Enter | open the file in the editor | open the editor at the hit |
+| Enter | open the file in the editor | step into the file at the hit; Enter again opens the editor there |
 | Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
 | Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |

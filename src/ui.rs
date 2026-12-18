@@ -274,9 +274,9 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         } else {
             match (app.mode, app.sidebar) {
             (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter edit  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  q quit",
-            (Mode::Search, true) => "↑↓ hits  Alt+↑↓ files  Tab files field  → into file  Enter edit  Alt+C case  Alt+W word  Alt+R regex  Ctrl+Shift+E tree  Ctrl+Shift+B pane",
+            (Mode::Search, true) => "↑↓ hits  Shift+↑↓ scroll  Enter into file, Enter again edits  Tab files field  Alt+C case  Alt+W word  Alt+R regex  Ctrl+Shift+E tree  Ctrl+Shift+B pane",
             (Mode::Browse, false) => "↑↓ scroll  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
-            (Mode::Search, false) => "↑↓ hits  Alt+↑↓ files  Enter edit  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
+            (Mode::Search, false) => "↑↓ hits  Enter into file, Enter again edits  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
             }
         };
         Line::styled(hints, dim())

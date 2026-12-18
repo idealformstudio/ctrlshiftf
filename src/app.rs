@@ -418,16 +418,11 @@ impl App {
             return Action::None;
         }
         match k.code {
-            KeyCode::Right => self.enter_preview(),
+            // Into the file at the hit; Enter there opens the editor.
+            KeyCode::Right | KeyCode::Enter => self.enter_preview(),
             KeyCode::Esc => {
                 self.leave_search();
                 self.sidebar = true;
-            }
-            KeyCode::Enter => {
-                if let Some((path, Some(line))) = self.selected() {
-                    let pattern = Some(self.query.pattern());
-                    return Action::Open(Target { path, line, pattern });
-                }
             }
             KeyCode::Char('p') if ctrl => self.move_hit(-1),
             KeyCode::Char('n') if ctrl => self.move_hit(1),
@@ -624,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn typing_reruns_and_enter_opens_at_the_hit() {
+    fn typing_reruns_and_enter_twice_opens_at_the_hit() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("a.py"), "x\ny = enrich(df)\n").unwrap();
         let mut app = App::new(d.path().to_path_buf(), true);
@@ -633,6 +628,9 @@ mod tests {
             app.key(key(KeyCode::Char(c)));
         }
         settle(&mut app);
+        // the first Enter steps into the file at the hit, the second edits
+        assert!(matches!(app.key(key(KeyCode::Enter)), Action::None));
+        assert_eq!(app.line_cursor, Some(1));
         match app.key(key(KeyCode::Enter)) {
             Action::Open(t) => {
                 assert_eq!(t.line, 2);

@@ -19,6 +19,8 @@ const MAX_TOTAL: usize = 20_000;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Query {
+    /// As typed: what to search for, then optional `@filters` for which
+    /// files: `enrich @py`, `orders @sql @silver/`.
     pub text: String,
     /// Match case exactly; off means smart case (exact only with capitals).
     pub case: bool,
@@ -27,13 +29,45 @@ pub struct Query {
 }
 
 impl Query {
+    /// The text to search for, and the file filters after it. Trailing
+    /// words that start with `@` are filters, as long as text remains.
+    fn split(&self) -> (&str, Vec<&str>) {
+        let mut needle = self.text.as_str();
+        let mut filters = vec![];
+        while let Some((rest, word)) = needle.trim_end().rsplit_once(' ') {
+            match word.strip_prefix('@') {
+                Some(f) if !f.is_empty() && !rest.trim().is_empty() => {
+                    filters.push(f);
+                    needle = rest;
+                }
+                _ => break,
+            }
+        }
+        if filters.is_empty() { (needle, filters) } else { (needle.trim_end(), filters) }
+    }
+
+    pub fn needle(&self) -> &str {
+        self.split().0
+    }
+
+    /// Is `path` (relative, `/`-separated) one the filters let through?
+    /// `@py` is an extension; a filter with a slash, like `@silver/`, is a
+    /// part of the path. All filters must hold.
+    pub fn wants(&self, path: &str) -> bool {
+        let path = path.to_lowercase();
+        self.split().1.iter().all(|f| {
+            let f = f.to_lowercase();
+            if f.contains('/') { path.contains(&f) } else { path.ends_with(&format!(".{f}")) }
+        })
+    }
+
     fn insensitive(&self) -> bool {
-        !self.case && !self.text.chars().any(char::is_uppercase)
+        !self.case && !self.needle().chars().any(char::is_uppercase)
     }
 
     /// The same search as a regex: for highlighting, and for the editor.
     pub fn pattern(&self) -> String {
-        let mut p = if self.regex { self.text.clone() } else { regex::escape(&self.text) };
+        let mut p = if self.regex { self.needle().to_string() } else { regex::escape(self.needle()) };
         if self.word {
             p = format!(r"\b(?:{p})\b");
         }
@@ -44,7 +78,7 @@ impl Query {
     }
 
     pub fn regex(&self) -> Option<regex::Regex> {
-        if self.text.is_empty() {
+        if self.needle().is_empty() {
             return None;
         }
         regex::Regex::new(&self.pattern()).ok()
@@ -111,7 +145,7 @@ impl Searcher {
     /// Start a search; any older one stops. An empty query only stops.
     pub fn start(&self, generation: u64, root: &Path, query: &Query, hidden: bool) {
         self.current.store(generation, Ordering::SeqCst);
-        if !query.text.is_empty() {
+        if !query.needle().is_empty() {
             let _ = self.tx.send(Job {
                 generation,
                 root: root.to_path_buf(),
@@ -135,7 +169,7 @@ pub fn search(
         .case_smart(!query.case)
         .word(query.word)
         .fixed_strings(!query.regex)
-        .build(&query.text)
+        .build(query.needle())
         .map_err(|e| e.to_string())?;
     let mut searcher = SearcherBuilder::new()
         .binary_detection(BinaryDetection::quit(b'\x00'))
@@ -152,6 +186,10 @@ pub fn search(
             return Ok(false);
         }
         if !entry.file_type().is_some_and(|t| t.is_file()) {
+            continue;
+        }
+        let rel = entry.path().strip_prefix(root).unwrap_or(entry.path());
+        if !query.wants(&rel.to_string_lossy()) {
             continue;
         }
         let mut hits = Vec::new();
@@ -219,6 +257,23 @@ mod tests {
         assert_eq!(run(d.path(), q("a.c"))[0].1, [1]);
         assert_eq!(run(d.path(), Query { regex: true, ..q("a.c") })[0].1, [1, 2, 3]);
         assert_eq!(run(d.path(), Query { word: true, ..q("abc") })[0].1, [2]);
+    }
+
+    #[test]
+    fn filters_after_the_text_choose_the_files() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(d.path().join("silver")).unwrap();
+        fs::write(d.path().join("a.py"), "orders\n").unwrap();
+        fs::write(d.path().join("silver/b.py"), "orders\n").unwrap();
+        fs::write(d.path().join("silver/c.sql"), "orders\n").unwrap();
+        let names = |t: &str| run(d.path(), q(t)).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(names("orders").len(), 3);
+        assert_eq!(names("orders @py"), ["a.py", "silver/b.py"]);
+        assert_eq!(names("orders @py @silver/"), ["silver/b.py"]);
+        assert_eq!(q("two words @sql").needle(), "two words");
+        // a decorator is a search, not a filter
+        assert_eq!(q("@dataclass").needle(), "@dataclass");
+        assert_eq!(q("x @").needle(), "x @");
     }
 
     #[test]

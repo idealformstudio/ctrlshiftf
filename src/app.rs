@@ -140,7 +140,7 @@ impl App {
         self.res_offset = 0;
         self.truncated = false;
         self.search_error = None;
-        self.searching = !self.query.text.is_empty();
+        self.searching = !self.query.needle().is_empty();
         self.searcher.start(self.generation, &self.root, &self.query, self.tree.hidden);
     }
 

@@ -44,6 +44,9 @@ opens. Quit the editor and you are back where you were.
 | Esc | | back to the tree |
 | q, Ctrl+C | quit | Ctrl+C quits |
 
+End the search with `@py` to look only in `.py` files, or with a part of the
+path, `@silver/`. Several narrow it further: `orders @sql @silver/`.
+
 Case is smart when Alt+C is off: lowercase matches any case, a capital
 makes it exact, like ripgrep.
 

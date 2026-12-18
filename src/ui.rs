@@ -120,8 +120,8 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
     let files = app.results.len();
     let stats = if let Some(e) = &app.search_error {
         Line::styled(e.lines().last().unwrap_or(e).to_string(), Style::default().fg(Color::Red))
-    } else if q.text.is_empty() {
-        Line::styled("type to search the files", dim())
+    } else if q.needle().is_empty() {
+        Line::styled("type to search; add @py or @dir/ to pick files", dim())
     } else {
         let mut s = format!("{} hits in {} files", app.hit_count, files);
         if app.searching {

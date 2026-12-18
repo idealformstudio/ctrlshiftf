@@ -202,7 +202,7 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// The preview first (italic: it follows the tree and the search), then the
-/// kept files, numbered as Alt+n reaches them, then the keys for all of it.
+/// kept files in the order Alt+1, Alt+2… reach them, then the keys for all of it.
 fn draw_tabs(f: &mut Frame, app: &App, area: Rect, shown: &str) {
     let name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // The tab on screen carries the file's path and line; the rest, names.
@@ -220,11 +220,11 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect, shown: &str) {
             spans.push(Span::styled("│", dim()));
         }
         // a dot for text not saved yet
-        let unsaved = if tab.dirty() { "●" } else { "" };
+        let unsaved = if tab.dirty() { "● " } else { "" };
         let on = app.active == Some(i);
-        spans.push(Span::styled(format!(" {} {}{unsaved} ", i + 1, label(on, name(&tab.path))), style(on)));
+        spans.push(Span::styled(format!(" {unsaved}{} ", label(on, name(&tab.path))), style(on)));
     }
-    spans.push(Span::styled("   Ctrl+PgUp/PgDn switch  Alt+1… go  Ctrl+W close", dim()));
+    spans.push(Span::styled("   Ctrl+PgUp/PgDn switch  Alt+1, Alt+2… go  Ctrl+W close", dim()));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 

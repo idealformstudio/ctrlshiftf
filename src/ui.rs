@@ -203,20 +203,20 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
 
 /// The preview first (italic: it follows the tree and the search), then the
 /// kept files, numbered as Alt+n reaches them, then the keys for all of it.
-fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
-    if area.height == 0 {
-        return;
-    }
+fn draw_tabs(f: &mut Frame, app: &App, area: Rect, shown: &str) {
     let name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // The tab on screen carries the file's path and line; the rest, names.
+    let label = |on: bool, short: String| if on && app.picker.is_none() { shown.to_string() } else { short };
     let style = |on: bool| if on { selected().add_modifier(Modifier::BOLD) } else { Style::default() };
-    let preview = app.browsed().map(|(p, _)| name(&p)).unwrap_or_else(|| "preview".into());
-    let mut spans =
-        vec![Span::styled(format!(" {preview} "), style(app.active.is_none()).add_modifier(Modifier::ITALIC))];
+    let on = app.active.is_none();
+    let preview = label(on, app.browsed().map(|(p, _)| name(&p)).unwrap_or_else(|| "preview".into()));
+    let mut spans = vec![Span::styled(format!(" {preview} "), style(on).add_modifier(Modifier::ITALIC))];
     for (i, tab) in app.tabs.iter().enumerate() {
         spans.push(Span::styled("│", dim()));
         // a dot for text not saved yet
         let unsaved = if tab.dirty() { "●" } else { "" };
-        spans.push(Span::styled(format!(" {} {}{unsaved} ", i + 1, name(&tab.path)), style(app.active == Some(i))));
+        let on = app.active == Some(i);
+        spans.push(Span::styled(format!(" {} {}{unsaved} ", i + 1, label(on, name(&tab.path))), style(on)));
     }
     spans.push(Span::styled("   Ctrl+PgUp/PgDn switch  Alt+1… go  Ctrl+W close", dim()));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -224,20 +224,24 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     let area = Rect { x: area.x + 1, width: area.width.saturating_sub(1), ..area };
-    // The tab bar only takes a row once a file is kept open.
-    let bar = if app.tabs.is_empty() { 0 } else { 1 };
-    let [tabs, head, body] =
-        Layout::vertical([Constraint::Length(bar), Constraint::Length(1), Constraint::Min(0)]).areas(area);
-    draw_tabs(f, app, tabs);
+    // One row above the file: its path and line, or with files kept open
+    // the tab bar, where the tab on screen carries them.
+    let [head, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
     app.preview_height = body.height as usize;
     app.preview_top = body.y;
     app.sync_preview();
     let Some((path, focus)) = app.selected() else { return };
-    let mut title = vec![Span::styled(app.rel(&path).into_owned(), Style::default().add_modifier(Modifier::BOLD))];
-    if let Some(l) = app.line_cursor.map(|c| c + 1).or(focus) {
-        title.push(Span::styled(format!(":{l}"), dim()));
+    let line = app.line_cursor.map(|c| c + 1).or(focus);
+    if app.tabs.is_empty() {
+        let mut title = vec![Span::styled(app.rel(&path).into_owned(), Style::default().add_modifier(Modifier::BOLD))];
+        if let Some(l) = line {
+            title.push(Span::styled(format!(":{l}"), dim()));
+        }
+        f.render_widget(Paragraph::new(Line::from(title)), head);
+    } else {
+        let shown = format!("{}{}", app.rel(&path), line.map(|l| format!(":{l}")).unwrap_or_default());
+        draw_tabs(f, app, head, &shown);
     }
-    f.render_widget(Paragraph::new(Line::from(title)), head);
 
     if path.is_dir() {
         let kids = tree::children(&path, 0, app.tree.hidden);

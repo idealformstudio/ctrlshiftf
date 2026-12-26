@@ -4,14 +4,16 @@
 //! `v` shows the plain text again.
 
 use std::path::Path;
+use std::rc::Rc;
 
 use ratatui::style::{Color, Modifier, Style};
 
 pub enum View {
     /// Column widths, and the character between the cells.
     Table(Vec<usize>, char),
-    /// For each line: is it inside a fenced block of code?
-    Markdown(Vec<bool>),
+    /// For each line: is it inside a fenced block of code? And for a line
+    /// of a table, the widths of that table's columns.
+    Markdown(Vec<bool>, Vec<Option<Rc<Vec<usize>>>>),
 }
 
 /// The widest a column is drawn.
@@ -41,7 +43,7 @@ impl View {
             }
             "md" | "markdown" => {
                 let mut inside = false;
-                let fenced = lines
+                let fenced: Vec<bool> = lines
                     .iter()
                     .map(|line| {
                         let fence = line.trim_start().starts_with("```");
@@ -50,7 +52,29 @@ impl View {
                         was || fence
                     })
                     .collect();
-                Some(View::Markdown(fenced))
+                // A table: lines that start with a bar, the second a rule.
+                let mut tables = vec![None; lines.len()];
+                let row = |i: usize| !fenced[i] && lines[i].trim_start().starts_with('|');
+                let mut i = 0;
+                while i < lines.len() {
+                    let end = (i..lines.len()).find(|&j| !row(j)).unwrap_or(lines.len());
+                    if end - i >= 2 && is_rule(&lines[i + 1]) {
+                        let mut widths: Vec<usize> = vec![];
+                        for line in lines[i..end].iter().filter(|line| !is_rule(line)) {
+                            for (col, cell) in table_cells(line).iter().enumerate() {
+                                let w = inline(cell, Style::default()).iter().map(|(_, t)| t.chars().count()).sum();
+                                match widths.get_mut(col) {
+                                    Some(have) => *have = (*have).max(w),
+                                    None => widths.push(w),
+                                }
+                            }
+                        }
+                        let widths = Rc::new(widths);
+                        tables[i..end].fill(Some(widths));
+                    }
+                    i = end.max(i + 1);
+                }
+                Some(View::Markdown(fenced, tables))
             }
             _ => None,
         }
@@ -79,7 +103,10 @@ impl View {
                 }
                 out
             }
-            View::Markdown(fenced) => markdown(&lines[i], fenced.get(i).copied().unwrap_or(false)),
+            View::Markdown(fenced, tables) => match tables.get(i).and_then(Option::as_ref) {
+                Some(widths) => table_row(&lines[i], widths, i == 0 || tables[i - 1].is_none()),
+                None => markdown(&lines[i], fenced.get(i).copied().unwrap_or(false)),
+            },
         }
     }
 }
@@ -106,6 +133,43 @@ fn cells(line: &str, sep: char) -> Vec<String> {
         }
     }
     out.iter().map(|cell| cell.trim().to_string()).collect()
+}
+
+/// The cells of a Markdown table's line: between the bars.
+fn table_cells(line: &str) -> Vec<&str> {
+    let inner = line.trim();
+    let inner = inner.strip_prefix('|').unwrap_or(inner);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    inner.split('|').map(str::trim).collect()
+}
+
+/// `|---|:--:|`: the line under a table's heading.
+fn is_rule(line: &str) -> bool {
+    let cells = table_cells(line);
+    !cells.is_empty() && cells.iter().all(|c| c.contains('-') && c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
+}
+
+/// A table's line with its columns in line: the heading bold, the rule
+/// drawn across.
+fn table_row(line: &str, widths: &[usize], heading: bool) -> Pieces {
+    let dim = Style::default().add_modifier(Modifier::DIM);
+    let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+    if is_rule(line) {
+        let rule: Vec<String> = widths.iter().map(|w| "─".repeat(*w)).collect();
+        return vec![(dim, format!("{indent}{}", rule.join("─┼─")))];
+    }
+    let base = if heading { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
+    let mut out = vec![(Style::default(), indent)];
+    for (col, cell) in table_cells(line).into_iter().enumerate() {
+        if col > 0 {
+            out.push((dim, " │ ".into()));
+        }
+        let pieces = inline(cell, base);
+        let used: usize = pieces.iter().map(|(_, t)| t.chars().count()).sum();
+        out.extend(pieces);
+        out.push((Style::default(), " ".repeat(widths.get(col).copied().unwrap_or(0).saturating_sub(used))));
+    }
+    out
 }
 
 fn markdown(line: &str, fenced: bool) -> Pieces {
@@ -225,5 +289,11 @@ mod tests {
         let shown: Vec<String> = (0..lines.len()).map(|i| text(&view.line(&lines, i))).collect();
         assert_eq!(shown, ["TITLE", "• a bold and code link", "─── sh", "ls *", "─── ", "snake_case_name it"]);
         assert!(view.line(&lines, 1).iter().any(|(s, t)| t == "bold" && s.add_modifier.contains(Modifier::BOLD)));
+        let table: Vec<String> =
+            ["| Key | What it does |", "|---|:--|", "| `d` | half a **page** |", "", "| not a table"].map(String::from).to_vec();
+        let view = View::of(Path::new("t.md"), &table).unwrap();
+        let shown: Vec<String> = (0..table.len()).map(|i| text(&view.line(&table, i))).collect();
+        assert_eq!(shown[..3], ["Key │ What it does", "────┼─────────────", "d   │ half a page "]);
+        assert_eq!(shown[4], "| not a table", "one line alone is left as it is");
     }
 }

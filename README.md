@@ -48,7 +48,7 @@ before, and again to return.
 
 **Tables, Markdown, pictures.** While reading, a `.csv` file is a table
 with its columns in line, and Markdown is drawn: headings, lists, code,
-bold and links. One line of the file is still one row, so the cursor and
+tables, bold and links. One line of the file is still one row, so the cursor and
 find work as ever; `v` shows the plain text and back, and typing is always
 in the plain text.
 A picture (PNG, JPEG, GIF, WebP, BMP) is drawn in colour, two

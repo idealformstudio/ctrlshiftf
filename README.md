@@ -27,6 +27,12 @@ the path in any order (`sales py`, or `*.sql !test`, read like the search's
 files field), the highlighted file shows in the preview, Enter selects it
 and the tree opens down to it.
 
+**Changes.** In a git repository the tree shows what has changed as it
+happens: a modified file is yellow with an `M`, a new one green with an
+`A`, and a folder with changes in it has a dot. `c` narrows the tree to
+the changed files, and `c` again shows everything. Files written by
+another program, an agent for one, are read again as they change.
+
 **Tabs.** The file pane normally previews whatever the tree or the search
 is on. `t` keeps that file open as a tab, and the file picker always opens
 one. Ctrl+PageDown and Ctrl+PageUp go round the tabs, Alt+1 to Alt+9 jump

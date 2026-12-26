@@ -113,12 +113,19 @@ impl Tree {
                 .take(MAX_FILES)
                 .collect();
         }
+        let (files, root) = (std::mem::take(&mut self.files), self.root.clone());
+        self.keep(files.iter().filter(|file| {
+            let rel = file.strip_prefix(&root).unwrap_or(file);
+            path_matches(filter, &rel.to_string_lossy())
+        }));
+        self.files = files;
+    }
+
+    /// Show only these files, with the folders above them open.
+    pub fn keep<'a>(&mut self, files: impl Iterator<Item = &'a PathBuf>) {
         let mut kept = HashSet::new();
-        for file in &self.files {
-            let rel = file.strip_prefix(&self.root).unwrap_or(file);
-            if path_matches(filter, &rel.to_string_lossy()) {
-                kept.extend(file.ancestors().take_while(|p| *p != self.root).map(Path::to_path_buf));
-            }
+        for file in files {
+            kept.extend(file.ancestors().take_while(|p| *p != self.root).map(Path::to_path_buf));
         }
         self.kept = Some(kept);
         self.entries = self.kids(&self.root, 0);
@@ -191,13 +198,19 @@ impl Tree {
 
     /// Show or hide dotfiles, keeping open folders open.
     pub fn toggle_hidden(&mut self) {
+        self.hidden = !self.hidden;
+        self.refresh();
+    }
+
+    /// List the folders again, those that were open still open: files
+    /// come and go while csf is running.
+    pub fn refresh(&mut self) {
         let open: HashSet<PathBuf> = self
             .entries
             .iter()
             .filter(|e| e.expanded)
             .map(|e| e.path.clone())
             .collect();
-        self.hidden = !self.hidden;
         self.files.clear();
         self.entries = self.kids(&self.root, 0);
         let mut i = 0;

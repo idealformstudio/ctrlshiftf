@@ -108,6 +108,11 @@ fn draw_tree(f: &mut Frame, app: &mut App, area: Rect) {
             Span::styled(app.tree_filter.clone(), Style::default().add_modifier(Modifier::BOLD)),
             Span::styled("▏", blue),
         ])
+    } else if app.changed_only {
+        Line::from(vec![
+            Span::styled("changed ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+            Span::raw(app.changes.len().to_string()),
+        ])
     } else if !app.tree_filter.is_empty() {
         Line::from(vec![Span::styled("files ", dim()), Span::raw(app.tree_filter.clone())])
     } else {
@@ -124,18 +129,32 @@ fn draw_tree(f: &mut Frame, app: &mut App, area: Rect) {
         .enumerate()
         .skip(app.tree_offset)
         .take(h)
-        .map(|(i, e)| if i == app.tree_cursor { tree_row(e).style(selected()) } else { tree_row(e) })
+        .map(|(i, e)| if i == app.tree_cursor { tree_row(app, e).style(selected()) } else { tree_row(app, e) })
         .collect();
     f.render_widget(Paragraph::new(lines), list);
 }
 
-fn tree_row(e: &tree::Entry) -> Line<'static> {
-    let (marker, style) = if e.dir {
+/// A row of the tree. What git says has changed is in colour with its
+/// letter: yellow `M` modified, green `A` new; a folder with changes in it
+/// has a dot.
+fn tree_row(app: &App, e: &tree::Entry) -> Line<'static> {
+    let (marker, mut style) = if e.dir {
         (if e.expanded { "▾ " } else { "▸ " }, Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD))
     } else {
         ("  ", Style::default())
     };
-    Line::from(vec![Span::raw("  ".repeat(e.depth)), Span::styled(marker, dim()), Span::styled(e.name.clone(), style)])
+    let change = match app.changes.get(&e.path) {
+        Some(&(kind, _)) if !e.dir => {
+            let colour = if kind == 'M' { Color::Yellow } else { Color::Green };
+            style = style.fg(colour);
+            Some(Span::styled(format!(" {kind}"), Style::default().fg(colour)))
+        }
+        _ if e.dir && app.changed_dirs.contains(&e.path) => Some(Span::styled(" •", Style::default().fg(Color::Yellow))),
+        _ => None,
+    };
+    let mut spans = vec![Span::raw("  ".repeat(e.depth)), Span::styled(marker, dim()), Span::styled(e.name.clone(), style)];
+    spans.extend(change);
+    Line::from(spans)
 }
 
 /// The tree's row under the cursor again, running out over the file,
@@ -143,7 +162,7 @@ fn tree_row(e: &tree::Entry) -> Line<'static> {
 /// tree.
 fn draw_long_name(f: &mut Frame, app: &App, pane: Rect, main: Rect) {
     let Some(e) = app.tree.entries.get(app.tree_cursor) else { return };
-    let row = tree_row(e).style(selected());
+    let row = tree_row(app, e).style(selected());
     let y = app.list_top + app.tree_cursor.saturating_sub(app.tree_offset) as u16;
     if row.width() <= pane.width as usize || y >= pane.bottom() || app.active.is_some() || app.line_cursor.is_some() {
         return;
@@ -469,7 +488,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             match (app.mode, app.sidebar) {
             (Mode::Browse, true) if app.filtering => "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab  Tab into the tree  Esc all files",
             (Mode::Browse, true) if !app.tree_filter.is_empty() => "↑↓ move  →← open, close folder  Enter into file  t keep as tab  Shift+Tab change the filter  Esc all files  Ctrl+Shift+F search  q quit",
-            (Mode::Browse, true) => "↑↓ move  →← open, close folder  Enter into file  Shift+Tab filter  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
+            (Mode::Browse, true) => "↑↓ move  →← open, close folder  Enter into file  Shift+Tab filter  c changed only  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
             (Mode::Search, true) => "↑↓ jk hits  Tab next file  Enter into file  m micro  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",

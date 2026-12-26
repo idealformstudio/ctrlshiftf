@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
+use crate::changes::Changes;
 use crate::edit::{Editor, Saved};
 use crate::editor::Target;
 use crate::highlight::{Colours, Doc};
@@ -130,6 +131,12 @@ pub struct App {
     pub truncated: bool,
     pub search_error: Option<String>,
     searcher: Searcher,
+    /// What git says has changed, as it arrives; with `changed_only` the
+    /// tree shows nothing else.
+    pub changes: Changes,
+    pub changed_dirs: std::collections::HashSet<PathBuf>,
+    changes_rx: std::sync::mpsc::Receiver<Changes>,
+    pub changed_only: bool,
     generation: u64,
 
     pub colours: Colours,
@@ -165,6 +172,7 @@ pub struct App {
 
 impl App {
     pub fn new(root: PathBuf) -> Self {
+        let changes_rx = crate::changes::watch(root.clone());
         App {
             tree: Tree::new(root.clone(), false),
             root,
@@ -199,6 +207,10 @@ impl App {
             truncated: false,
             search_error: None,
             searcher: Searcher::new(),
+            changes: Changes::new(),
+            changed_dirs: Default::default(),
+            changes_rx,
+            changed_only: false,
             generation: 0,
             colours: Colours::new(),
             cache: vec![],
@@ -245,7 +257,58 @@ impl App {
     }
 
     /// Take in whatever the search thread has found so far.
+    /// Take what git has to say: the tree marks it, and files that were
+    /// written are read again.
+    fn poll_changes(&mut self) {
+        let Some(changes) = self.changes_rx.try_iter().last() else { return };
+        self.changes = changes;
+        self.changed_dirs = self
+            .changes
+            .keys()
+            .flat_map(|p| p.ancestors().skip(1).take_while(|a| a.starts_with(&self.root)))
+            .map(Path::to_path_buf)
+            .collect();
+        self.forget_files();
+        if self.changed_only {
+            self.show_changes();
+        } else if self.tree_filter.is_empty() {
+            self.refresh_tree();
+        }
+    }
+
+    /// The folders listed again, the cursor on the row it was on.
+    fn refresh_tree(&mut self) {
+        let at = self.tree.entries.get(self.tree_cursor).map(|e| e.path.clone());
+        self.tree.refresh();
+        let last = self.tree.entries.len().saturating_sub(1);
+        self.tree_cursor = at.and_then(|p| self.tree.index_of(&p)).unwrap_or(self.tree_cursor.min(last));
+    }
+
+    /// The tree, narrowed to the files that have changed.
+    fn show_changes(&mut self) {
+        let at = self.tree.entries.get(self.tree_cursor).map(|e| e.path.clone());
+        self.tree_filter.clear();
+        self.tree.keep(self.changes.iter().filter(|(_, (kind, _))| *kind != 'D').map(|(path, _)| path));
+        self.tree_cursor = at
+            .and_then(|p| self.tree.index_of(&p))
+            .or_else(|| self.tree.entries.iter().position(|e| !e.dir))
+            .unwrap_or(0);
+    }
+
+    /// `c`: only what has changed, or everything again.
+    fn toggle_changes(&mut self) {
+        self.changed_only = !self.changed_only;
+        if self.changed_only {
+            self.show_changes();
+        } else {
+            let at = self.tree.entries.get(self.tree_cursor).map(|e| e.path.clone());
+            self.tree.filter("");
+            self.tree_cursor = at.and_then(|p| self.tree.reveal(&p)).unwrap_or(0);
+        }
+    }
+
     pub fn poll(&mut self) {
+        self.poll_changes();
         while let Ok(msg) = self.searcher.rx.try_recv() {
             match msg {
                 Msg::File(g, f) if g == self.generation => {
@@ -957,6 +1020,7 @@ impl App {
                 (self.filtering, self.sidebar) = (true, true);
             }
             KeyCode::Esc => self.narrow_tree(String::clear),
+            KeyCode::Char('c') => self.toggle_changes(),
             KeyCode::Up | KeyCode::Char('k') => self.tree_cursor = self.tree_cursor.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => self.tree_cursor = (self.tree_cursor + 1).min(n.saturating_sub(1)),
             KeyCode::Home | KeyCode::Char('g') => self.tree_cursor = 0,
@@ -1111,9 +1175,10 @@ impl App {
     fn narrow_tree(&mut self, f: impl FnOnce(&mut String)) {
         let before = self.tree_filter.clone();
         f(&mut self.tree_filter);
-        if self.tree_filter == before {
+        if self.tree_filter == before && !self.changed_only {
             return;
         }
+        self.changed_only = false;
         let at = self.tree.entries.get(self.tree_cursor).map(|e| e.path.clone());
         self.tree.filter(&self.tree_filter);
         self.tree_cursor = if self.tree_filter.trim().is_empty() {

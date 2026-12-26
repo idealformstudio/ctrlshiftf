@@ -499,7 +499,21 @@ fn clip(spans: Vec<Span<'static>>, mut skip: usize, mut width: usize) -> Vec<Spa
 }
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
-    let line = if let Some(m) = &app.message {
+    let line = if let Some((ask, text)) = &app.prompt {
+        let blue = Style::default().fg(Color::Blue);
+        let label = match ask {
+            crate::app::Ask::Rename(_) => "new name ".to_string(),
+            crate::app::Ask::New(dir) if *dir == app.root => "new file ".to_string(),
+            crate::app::Ask::New(dir) => format!("new file in {}/ ", app.rel(dir)),
+        };
+        let folder = if matches!(ask, crate::app::Ask::New(_)) { "  a name ending in / is a folder" } else { "" };
+        Line::from(vec![
+            Span::styled(label, blue.add_modifier(Modifier::BOLD)),
+            Span::styled(text.clone(), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled("▏", blue),
+            Span::styled(format!("  Enter done  Esc cancel{folder}"), dim()),
+        ])
+    } else if let Some(m) = &app.message {
         Line::styled(m.clone(), Style::default().fg(Color::Red))
     } else if let Some(n) = &app.notice {
         Line::styled(n.clone(), Style::default().fg(Color::Green))
@@ -529,7 +543,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             match (app.mode, app.sidebar) {
             (Mode::Browse, true) if app.filtering => "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab  Tab into the tree  Esc all files",
             (Mode::Browse, true) if !app.tree_filter.is_empty() => "↑↓ move  →← open, close folder  Enter into file  t keep as tab  Shift+Tab change the filter  Esc all files  Ctrl+Shift+F search  q quit",
-            (Mode::Browse, true) => "↑↓ move  →← open, close folder  Enter into file  Shift+Tab filter  c changed only  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
+            (Mode::Browse, true) => "↑↓ move  →← open, close folder  Enter into file  Shift+Tab filter  c changed only  Ctrl+N new  r rename  D delete  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
             (Mode::Search, true) => "↑↓ jk hits  Tab next file  Enter into file  m micro  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",

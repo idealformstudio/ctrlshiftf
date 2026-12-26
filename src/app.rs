@@ -60,6 +60,14 @@ enum Pending {
     Quit,
     Close,
     Overwrite,
+    Delete,
+}
+
+/// A name being asked for on the bottom line: a new one for this file or
+/// folder, or that of a new file in this folder.
+pub enum Ask {
+    Rename(PathBuf),
+    New(PathBuf),
 }
 
 /// Where the box of the tree, and of the search, floats over the file:
@@ -91,6 +99,7 @@ pub struct App {
     /// Keys type into the active tab's file.
     pub editing: bool,
     pending: Option<Pending>,
+    pub prompt: Option<(Ask, String)>,
     /// The left pane (tree or search); Ctrl+B hides it for a full-width file.
     pub sidebar: bool,
     /// It stepped aside for the file the keyboard is in, which has the
@@ -181,6 +190,7 @@ impl App {
             active: None,
             editing: false,
             pending: None,
+            prompt: None,
             notice: None,
             text_x: 0,
             sidebar: true,
@@ -614,6 +624,11 @@ impl App {
         }
     }
 
+    /// The keyboard is on a row of the tree.
+    fn in_tree(&self) -> bool {
+        self.mode == Mode::Browse && self.active.is_none() && self.line_cursor.is_none() && self.sidebar
+    }
+
     /// Letters go into a field of the left pane: the search's, or the
     /// tree's filter.
     pub fn in_field(&self) -> bool {
@@ -623,9 +638,125 @@ impl App {
         }
     }
 
+    /// Ctrl+N: ask for the name of a new file, beside the file on screen
+    /// or in the folder the tree is on.
+    fn ask_new(&mut self) {
+        let beside = |p: &Path| p.parent().map(Path::to_path_buf);
+        let dir = match (self.active.and_then(|i| self.tabs.get(i)), self.tree.entries.get(self.tree_cursor)) {
+            (Some(tab), _) => beside(&tab.path),
+            (None, Some(e)) if e.dir => Some(e.path.clone()),
+            (None, Some(e)) => beside(&e.path),
+            (None, None) => None,
+        };
+        self.find = Find::default();
+        self.prompt = Some((Ask::New(dir.unwrap_or_else(|| self.root.clone())), String::new()));
+    }
+
+    /// Keys for the name asked for on the bottom line.
+    fn prompt_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) -> Action {
+        let Some((_, text)) = self.prompt.as_mut() else { return Action::None };
+        match k.code {
+            KeyCode::Esc => self.prompt = None,
+            KeyCode::Char('u') if ctrl => text.clear(),
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Char(c) if !ctrl && !alt => text.push(c),
+            KeyCode::Enter => {
+                let (ask, text) = self.prompt.take().expect("checked");
+                let name = text.trim();
+                if name.is_empty() {
+                    return Action::None;
+                }
+                let done = match &ask {
+                    Ask::New(dir) => self.create(&dir.join(name), name.ends_with('/')),
+                    Ask::Rename(from) => self.rename(from, &from.with_file_name(name)),
+                };
+                match done {
+                    Ok(action) => return action,
+                    Err(e) => self.message = Some(e),
+                }
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
+    /// A new file, open to type in, or a new folder; the folders on the
+    /// way are made too.
+    fn create(&mut self, path: &Path, folder: bool) -> Result<Action, String> {
+        if path.exists() {
+            return Err(format!("{} is there already", self.rel(path)));
+        }
+        let made = if folder {
+            std::fs::create_dir_all(path)
+        } else {
+            path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, ""))
+        };
+        made.map_err(|e| format!("not made: {e}"))?;
+        self.switch_tab(None);
+        (self.mode, self.filtering) = (Mode::Browse, false);
+        self.refresh_tree();
+        self.reveal(path);
+        Ok(if folder { Action::None } else { self.edit_at(path.to_path_buf(), 0, None) })
+    }
+
+    /// A new name for a file or folder; tabs on it follow.
+    fn rename(&mut self, from: &Path, to: &Path) -> Result<Action, String> {
+        if to.exists() {
+            return Err(format!("{} is there already", self.rel(to)));
+        }
+        to.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::rename(from, to))
+            .map_err(|e| format!("not renamed: {e}"))?;
+        for tab in &mut self.tabs {
+            if let Ok(rest) = tab.path.strip_prefix(from) {
+                // a file renamed is the path itself, with nothing after it
+                tab.path = if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) };
+            }
+        }
+        self.forget_files();
+        self.refresh_tree();
+        self.reveal(to);
+        self.preview_key = None;
+        Ok(Action::None)
+    }
+
+    /// To the trash where the desktop has one, else gone for good. Tabs on
+    /// it close.
+    fn delete(&mut self, path: &Path) {
+        // (the tests leave the desktop's trash alone)
+        let trashed = !cfg!(test) && [("gio", "trash"), ("trash", "--")].iter().any(|(program, arg)| {
+            std::process::Command::new(program).arg(arg).arg(path).output().is_ok_and(|o| o.status.success())
+        });
+        let gone = trashed
+            || if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }.is_ok();
+        if !gone {
+            self.message = Some(format!("{} could not be deleted", self.rel(path)));
+            return;
+        }
+        self.switch_tab(None);
+        self.tabs.retain(|tab| !tab.path.starts_with(path));
+        self.notice = Some(format!("{} {}", self.rel(path), if trashed { "is in the trash" } else { "is deleted" }));
+        self.forget_files();
+        self.refresh_tree();
+    }
+
     fn dispatch(&mut self, k: KeyEvent, asked: Option<Pending>) -> Action {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
+        if self.prompt.is_some() {
+            return self.prompt_key(k, ctrl, alt);
+        }
+        // Ctrl+N, a new file: Alt+N anywhere, Ctrl+N outside the search
+        // (where it is the next hit).
+        if matches!(k.code, KeyCode::Char('n' | 'N'))
+            && (alt || (ctrl && (self.mode == Mode::Browse || self.active.is_some())))
+        {
+            self.ask_new();
+            return Action::None;
+        }
         // Ctrl+F finds in the file on screen. With Shift it is the search
         // pane; a terminal that sends both alike gets there with Ctrl+F
         // twice, or Alt+F.
@@ -707,6 +838,21 @@ impl App {
                 }
             }
             KeyCode::Char('t') if commands => self.keep_tab(),
+            // In the tree: r a new name, D delete (asked twice).
+            KeyCode::Char(c @ ('r' | 'D')) if commands && self.in_tree() => {
+                let e = self.tree.entries.get(self.tree_cursor)?;
+                let (path, name) = (e.path.clone(), e.name.clone());
+                if c == 'r' {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);
+                    self.prompt = Some((Ask::Rename(path), name));
+                } else if asked == Some(Pending::Delete) {
+                    self.delete(&path);
+                } else {
+                    self.pending = Some(Pending::Delete);
+                    let all = if path.is_dir() { " and all in it" } else { "" };
+                    self.message = Some(format!("delete {name}{all}? D again deletes it"));
+                }
+            }
             KeyCode::Char('m') if commands => return self.external(),
             // On a tab the file is the subject, whatever the tree is on.
             KeyCode::Enter if self.active.is_some() && self.line_cursor.is_none() => {
@@ -1586,6 +1732,44 @@ mod tests {
         assert_eq!((app.tabs.len(), app.active, app.sidebar), (1, Some(0), false), "opened as a tab, full width");
         app.key(ctrl('p'));
         assert!(app.filtering && app.tree_filter.is_empty() && app.sidebar && app.active.is_none());
+    }
+
+    #[test]
+    fn new_rename_and_delete_from_the_tree() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("src")).unwrap();
+        std::fs::write(d.path().join("src/a.py"), "x\n").unwrap();
+        let mut app = App::new(d.path().to_path_buf());
+        let type_in = |app: &mut App, text: &str| {
+            for c in text.chars() {
+                app.key(key(KeyCode::Char(c)));
+            }
+            app.key(key(KeyCode::Enter))
+        };
+        // on the folder: a new file in it, open to type in
+        app.key(ctrl('n'));
+        type_in(&mut app, "deep/b.py");
+        assert!(d.path().join("src/deep/b.py").is_file() && app.editing);
+        assert_eq!(app.tree.entries[app.tree_cursor].name, "b.py");
+        // from that tab: a new one beside it; a name that is taken is refused
+        app.key(ctrl('n'));
+        type_in(&mut app, "b.py");
+        assert!(app.message.as_deref().is_some_and(|m| m.contains("there already")));
+        app.key(key(KeyCode::Esc));
+        app.key(key(KeyCode::Esc));
+        assert!(app.in_tree());
+        // r: the name is there to change; the tab follows the file
+        app.key(key(KeyCode::Char('r')));
+        app.key(ctrl('u'));
+        type_in(&mut app, "c.py");
+        assert!(d.path().join("src/deep/c.py").is_file() && !d.path().join("src/deep/b.py").exists());
+        assert!(app.tabs[0].path.ends_with("c.py"));
+        assert_eq!(app.tree.entries[app.tree_cursor].name, "c.py");
+        // D asks, D again deletes and closes the tab
+        app.key(key(KeyCode::Char('D')));
+        assert!(d.path().join("src/deep/c.py").exists(), "asked first");
+        app.key(key(KeyCode::Char('D')));
+        assert!(!d.path().join("src/deep/c.py").exists() && app.tabs.is_empty());
     }
 
     #[test]

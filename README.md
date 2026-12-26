@@ -33,6 +33,13 @@ happens: a modified file is yellow with an `M`, a new one green with an
 the changed files, and `c` again shows everything. Files written by
 another program, an agent for one, are read again as they change.
 
+**Files.** Ctrl+N (Alt+N) asks for the name of a new file, beside the
+file on screen or in the folder the tree is on, and opens it to type in;
+folders on the way are made, and a name ending in `/` makes a folder. In
+the tree `r` gives a file or folder a new name and `D`, pressed twice,
+deletes it: to the trash where the desktop has one (`gio trash`, `trash`),
+else for good.
+
 **Tabs.** The file pane normally previews whatever the tree or the search
 is on. `t` keeps that file open as a tab, and the file picker always opens
 one. Ctrl+PageDown and Ctrl+PageUp go round the tabs, Alt+1 to Alt+9 jump
@@ -80,6 +87,9 @@ match is highlighted. Files csf could not write back exactly as they were
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
 | Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
 | t | keep the file as a tab | same, in the results |
+| Ctrl+N (Alt+N) | a new file | Alt+N |
+| r / D D | rename / delete, in the tree | |
+| c | only the changed files, and back | |
 | Ctrl+→ / Ctrl+← | sideways: the tree or search, then each tab | same, outside typing |
 | Ctrl+Tab / Ctrl+Shift+Tab (Ctrl+PgDn / Ctrl+PgUp), Alt+1…9, a click | next / previous tab, tab by number | same |
 | Ctrl+W | close the tab | same, outside the search box |

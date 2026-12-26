@@ -47,7 +47,7 @@ const COMMANDS: &[Command] = &[
     cmd("Bottom of the file", "G", KeyCode::Char('G'), NONE, Scope::File),
     cmd("Back to the tree", "Esc", KeyCode::Esc, NONE, Scope::File),
     cmd("New file", "Ctrl+N", KeyCode::Char('n'), ALT, Scope::Any),
-    cmd("Go to file", "Ctrl+Shift+P", KeyCode::Char('p'), ALT, Scope::Any),
+    cmd("Go to file", "Ctrl+P", KeyCode::Char('p'), CTRL.union(ALT), Scope::Any),
     cmd("Search in all files", "Ctrl+Shift+F", KeyCode::Char('f'), ALT, Scope::Any),
     cmd("Tree", "Ctrl+Shift+E", KeyCode::Char('e'), ALT, Scope::Any),
     cmd("Hide or show the box", "Ctrl+Shift+B", KeyCode::Char('b'), ALT, Scope::Any),

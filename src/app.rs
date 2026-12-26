@@ -786,8 +786,8 @@ impl App {
         if self.prompt.is_some() {
             return self.prompt_key(k, ctrl, alt);
         }
-        // The command palette: F1, ?, or > in the tree's filter. The
-        // command chosen is its key, pressed.
+        // The command palette: Ctrl+Shift+P (sent as Alt+P), F1, ?, or >
+        // in the tree's filter. The command chosen is its key, pressed.
         if let Some(palette) = self.palette.as_mut() {
             if k.code == KeyCode::Esc || k.code == KeyCode::F(1) {
                 self.palette = None;
@@ -798,6 +798,7 @@ impl App {
             return Action::None;
         }
         let asks = k.code == KeyCode::F(1)
+            || (alt && !ctrl && matches!(k.code, KeyCode::Char('p' | 'P')))
             || (k.code == KeyCode::Char('?') && !self.editing && !self.in_field() && !self.find.active)
             || (k.code == KeyCode::Char('>') && self.filtering && self.tree_filter.is_empty());
         if asks {
@@ -1009,10 +1010,10 @@ impl App {
     }
 
     fn pane_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) -> Action {
-        // Ctrl+Shift+P, go to file: the tree with the cursor in its filter,
-        // emptied. Alt+P anywhere, Ctrl+P outside the search (where it is
-        // the previous hit).
-        if matches!(k.code, KeyCode::Char('p' | 'P')) && (alt || (ctrl && self.mode == Mode::Browse)) {
+        // Ctrl+P, go to file: the tree with the cursor in its filter,
+        // emptied. Outside the search, where Ctrl+P is the previous hit;
+        // Ctrl+Alt+P anywhere.
+        if matches!(k.code, KeyCode::Char('p' | 'P')) && ctrl && (alt || self.mode == Mode::Browse) {
             self.show_tree();
             self.narrow_tree(String::clear);
             self.filtering = true;
@@ -1804,6 +1805,9 @@ mod tests {
         std::fs::write(d.path().join("readme.md"), "x\n").unwrap();
         let mut app = App::new(d.path().to_path_buf());
         app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT));
+        assert!(app.palette.is_some(), "Ctrl+Shift+P, sent as Alt+P, is the commands");
+        app.key(key(KeyCode::Esc));
+        app.key(ctrl('p'));
         for c in "md".chars() {
             app.key(key(KeyCode::Char(c)));
         }

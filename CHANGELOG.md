@@ -8,7 +8,7 @@ The first release.
   and the search are boxes that float over it, on the right, or where
   `CSF_SIDE=left` or `bottom` says, and step aside while you are in a file.
 - **Tree** with folders that expand in place, a filter (Shift+Tab, or
-  Ctrl+Shift+P from anywhere), and chains of single folders on one row.
+  Ctrl+P from anywhere), and chains of single folders on one row.
 - **Search in files** like Ctrl+Shift+F: results grouped by file, a files
   field (`*.py`, `!test`, words of the path), case, whole word and regex.
 - **Reading** with the keys of less; Ctrl+F or `/` finds in the file, with
@@ -19,6 +19,6 @@ The first release.
   and new files, `c` shows only those, and files written by another
   program are read again.
 - **Files**: Ctrl+N a new file, named in its tab; `r` rename, Delete.
-- **Commands**: F1 or `?` lists them by name with their keys.
+- **Commands**: Ctrl+Shift+P, F1 or `?` lists them by name with their keys.
 - Colours from the terminal's own palette; syntax colouring for the
   languages bat knows, and SQL inside strings that open with `--sql`.

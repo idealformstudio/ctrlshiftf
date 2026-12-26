@@ -29,7 +29,7 @@ respected, a folder that holds only one folder on the same row as it
 come in as you type, grouped by file, every match highlighted in the list
 and in the file. Esc goes back to the tree with that file selected.
 
-**Go to file.** Ctrl+Shift+P opens the tree with the cursor in its filter:
+**Go to file.** Ctrl+P opens the tree with the cursor in its filter:
 type a few words of the path in any order (`sales py`, or `*.sql !test`,
 read like the search's files field) and the tree narrows to the files
 that match, their folders open. ↑ ↓ choose, Enter opens the file as a tab.
@@ -48,9 +48,10 @@ happens: a modified file is yellow with an `M`, a new one green with an
 the changed files, and `c` again shows everything. Files written by
 another program, an agent for one, are read again as they change.
 
-**Commands.** F1 or `?` lists every command for where you are, each with
-its key at the end of the row; type a word or two to narrow the list,
-Enter runs the one chosen. `>` in the Ctrl+Shift+P filter opens it too.
+**Commands.** Ctrl+Shift+P (Alt+P, F1 or `?`) lists every command for
+where you are, each with its key at the end of the row; type a word or two
+to narrow the list, Enter runs the one chosen. Where Ctrl+Shift+P arrives
+as Ctrl+P, `>` in the go-to-file filter opens it too, as in VS Code.
 
 **Files.** Ctrl+N (Alt+N) opens a tab for a new file, beside the file on
 screen or in the folder the tree is on: type its name in the tab, and
@@ -61,7 +62,7 @@ Shift+Backspace, or `D`), pressed twice, deletes it: to the trash where the desk
 else for good.
 
 **Tabs.** The file view normally previews whatever the tree or the search
-is on. `t` keeps that file open as a tab, the keyboard staying where it is to keep more, and Ctrl+Shift+P always opens
+is on. `t` keeps that file open as a tab, the keyboard staying where it is to keep more, and Ctrl+P always opens
 one. Ctrl+PageDown and Ctrl+PageUp go round the tabs, Alt+1 to Alt+9 jump
 to one, Ctrl+W closes it. A tab has the keyboard: ↑ ↓ move in its file,
 which remembers where you were. Esc (or `q`) hands the keyboard back to the tree or
@@ -106,10 +107,10 @@ match is highlighted. Files csf could not write back exactly as they were
 | Ctrl+Shift+F (Alt+F) | search box | search box (also /) |
 | Ctrl+F (/) | in the tree: its filter; in a file: find in it; again: the search box, with that text | same |
 | Ctrl+Shift+E (Alt+E) | tree box | tree box |
-| Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
+| Ctrl+P | go to file | Ctrl+Alt+P |
+| Ctrl+Shift+P (Alt+P, F1, ?) | the commands, with their keys | same |
 | t | keep the file as a tab | same, in the results |
 | Ctrl+N (Alt+N) | a new file | Alt+N |
-| F1 (?) | the commands, with their keys | same |
 | r / Delete twice (Shift+Backspace, D) | rename / delete, in the tree | |
 | c | only the changed files, and back | |
 | Ctrl+→ / Ctrl+← | sideways: the tree or search, then each tab | same, outside typing |

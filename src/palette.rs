@@ -57,6 +57,8 @@ const COMMANDS: &[Command] = &[
     cmd("View: File with the box open", "Tab", KeyCode::Tab, NONE, Scope::Tree),
     cmd("View: Blame, who changed each line", "B", KeyCode::Char('B'), NONE, Scope::File),
     cmd("View: Plain text, or table and Markdown drawn", "v", KeyCode::Char('v'), NONE, Scope::File),
+    cmd("View: Table heading stays put, or scrolls", "T", KeyCode::Char('T'), NONE, Scope::File),
+    cmd("View: Sideways, a column or a few characters", "→ ←", KeyCode::Right, NONE, Scope::File),
     cmd("View: Changed files only, or all", "c", KeyCode::Char('c'), NONE, Scope::Tree),
     cmd("View: Hidden files, show or not", ".", KeyCode::Char('.'), NONE, Scope::Tree),
     cmd("Tools: Git graph, ggd", "Ctrl+Shift+G", KeyCode::Char('g'), ALT, Scope::Any),

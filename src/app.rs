@@ -107,6 +107,12 @@ pub struct App {
     pub splash: bool,
     /// `v`: show a CSV or Markdown file as its plain text, not drawn.
     pub plain: bool,
+    /// Sideways in the file being read: columns of a table, else eight
+    /// characters a step; back to none for another file.
+    pub shift: usize,
+    pub shift_for: Option<PathBuf>,
+    /// `T`: a table's heading stays at the top while its rows scroll.
+    pub pin_head: bool,
     /// The picture on screen, drawn once for the room it has.
     /// The find map on screen: its rows, and the lines each stands for.
     pub map: Option<(Rect, usize)>,
@@ -214,6 +220,9 @@ impl App {
             palette: None,
             splash: true,
             plain: false,
+            shift: 0,
+            shift_for: None,
+            pin_head: true,
             picture: None,
             map: None,
             blame_on: false,
@@ -1107,6 +1116,15 @@ impl App {
             KeyCode::Char(' ' | 'f') if browse => self.move_line(page),
             KeyCode::Char('/') if browse => self.start_find(),
             KeyCode::Char('v') if browse => self.plain = !self.plain,
+            KeyCode::Char('T') if browse => self.pin_head = !self.pin_head,
+            // Sideways: a column of a table, or a few characters.
+            KeyCode::Left | KeyCode::Right if k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
+                return None;
+            }
+            KeyCode::Left => self.shift = self.shift.saturating_sub(1),
+            KeyCode::Right => self.shift += 1,
+            KeyCode::Char('h') if browse => self.shift = self.shift.saturating_sub(1),
+            KeyCode::Char('l') if browse => self.shift += 1,
             KeyCode::Char('B') if browse => {
                 self.blame_on = !self.blame_on;
                 self.blame = None; // asked again: the file may have changed

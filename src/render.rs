@@ -11,6 +11,8 @@ use ratatui::style::{Color, Modifier, Style};
 pub enum View {
     /// Column widths, and the character between the cells.
     Table(Vec<usize>, char),
+    /// A .tsv as plain text: its tabs shown as spaces.
+    Tabs,
     /// For each line: is it inside a fenced block of code? And for a line
     /// of a table, the widths of that table's columns.
     Markdown(Vec<bool>, Vec<Option<Rc<Vec<usize>>>>),
@@ -24,11 +26,15 @@ const SAMPLE: usize = 2000;
 pub type Pieces = Vec<(Style, String)>;
 
 impl View {
-    pub fn of(path: &Path, lines: &[String]) -> Option<View> {
+    /// `plain`: the text as it is, which only a .tsv needs help with.
+    pub fn of(path: &Path, lines: &[String], plain: bool) -> Option<View> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        if plain {
+            return (ext == "tsv").then_some(View::Tabs);
+        }
         match ext.as_str() {
-            "csv" => {
-                let sep = separator(lines.first()?);
+            "csv" | "tsv" => {
+                let sep = if ext == "tsv" { '\t' } else { separator(lines.first()?) };
                 let mut widths: Vec<usize> = vec![];
                 for line in lines.iter().take(SAMPLE) {
                     for (i, cell) in cells(line, sep).iter().enumerate() {
@@ -84,6 +90,7 @@ impl View {
     pub fn line(&self, lines: &[String], i: usize) -> Pieces {
         let dim = Style::default().add_modifier(Modifier::DIM);
         match self {
+            View::Tabs => vec![(Style::default(), lines[i].replace('\t', "    "))],
             View::Table(widths, sep) => {
                 let head = if i == 0 { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
                 let mut out = Pieces::new();
@@ -271,12 +278,17 @@ mod tests {
     #[test]
     fn a_csv_is_a_table_with_columns_in_line() {
         let lines: Vec<String> = ["id,name,note", "1,\"Smith, J\",x", "20,Li,"].map(String::from).to_vec();
-        let view = View::of(Path::new("a.csv"), &lines).unwrap();
+        let view = View::of(Path::new("a.csv"), &lines, false).unwrap();
         assert_eq!(text(&view.line(&lines, 0)), "id │ name     │ note");
         assert_eq!(text(&view.line(&lines, 1)), " 1 │ Smith, J │ x   ");
         assert_eq!(text(&view.line(&lines, 2)), "20 │ Li       │     ");
+        let tabs: Vec<String> = vec!["a\tb b\tc".into()];
+        let view = View::of(Path::new("t.tsv"), &tabs, false).unwrap();
+        assert_eq!(text(&view.line(&tabs, 0)), "a │ b b │ c");
+        assert_eq!(text(&View::of(Path::new("t.tsv"), &tabs, true).unwrap().line(&tabs, 0)), "a    b b    c");
+        assert!(View::of(Path::new("a.csv"), &tabs, true).is_none());
         let semi: Vec<String> = vec!["a;b".into()];
-        assert!(matches!(View::of(Path::new("b.csv"), &semi), Some(View::Table(_, ';'))));
+        assert!(matches!(View::of(Path::new("b.csv"), &semi, false), Some(View::Table(_, ';'))));
     }
 
     #[test]
@@ -285,13 +297,13 @@ mod tests {
             ["# Title", "- a **bold** and `code` [link](http://x)", "```sh", "ls *", "```", "snake_case_name *it*"]
                 .map(String::from)
                 .to_vec();
-        let view = View::of(Path::new("a.md"), &lines).unwrap();
+        let view = View::of(Path::new("a.md"), &lines, false).unwrap();
         let shown: Vec<String> = (0..lines.len()).map(|i| text(&view.line(&lines, i))).collect();
         assert_eq!(shown, ["TITLE", "• a bold and code link", "─── sh", "ls *", "─── ", "snake_case_name it"]);
         assert!(view.line(&lines, 1).iter().any(|(s, t)| t == "bold" && s.add_modifier.contains(Modifier::BOLD)));
         let table: Vec<String> =
             ["| Key | What it does |", "|---|:--|", "| `d` | half a **page** |", "", "| not a table"].map(String::from).to_vec();
-        let view = View::of(Path::new("t.md"), &table).unwrap();
+        let view = View::of(Path::new("t.md"), &table, false).unwrap();
         let shown: Vec<String> = (0..table.len()).map(|i| text(&view.line(&table, i))).collect();
         assert_eq!(shown[..3], ["Key │ What it does", "────┼─────────────", "d   │ half a page "]);
         assert_eq!(shown[4], "| not a table", "one line alone is left as it is");

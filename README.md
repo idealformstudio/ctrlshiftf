@@ -46,12 +46,15 @@ a click on the map goes there. `B`
 shows git blame beside the file. Ctrl+O goes back to the file you were in
 before, and again to return.
 
-**Tables, Markdown, pictures.** While reading, a `.csv` file is a table
+**Tables, Markdown, pictures.** While reading, a `.csv` or `.tsv` file is a table
 with its columns in line, and Markdown is drawn: headings, lists, code,
 tables, bold and links. One line of the file is still one row, so the cursor and
 find work as ever; `v` shows the plain text and back, and typing is always
 in the plain text.
-A picture (PNG, JPEG, GIF, WebP, BMP) is drawn in colour, two
+In a table → and ← (or `l` and `h`) go sideways a column at a time, and
+the heading row stays at the top while the rows scroll (`T` lets it scroll
+with them); in other files they go sideways a few characters. A `.tsv` is
+a table too. A picture (PNG, JPEG, GIF, WebP, BMP) is drawn in colour, two
 pixels to a character cell: coarse, but it needs no graphics protocol, so
 it works in any terminal and through tmux.
 

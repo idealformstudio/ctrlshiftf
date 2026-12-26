@@ -112,9 +112,11 @@ impl Doc {
             return note("binary file".into());
         }
         let text = String::from_utf8_lossy(&bytes);
+        let tsv = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv"));
         let lines: Vec<String> = text
             .lines()
-            .map(|l| l.trim_end_matches('\r').replace('\t', "    "))
+            // (a .tsv keeps its tabs: they are what parts its columns)
+            .map(|l| if tsv { l.trim_end_matches('\r').to_string() } else { l.trim_end_matches('\r').replace('\t', "    ") })
             .collect();
         let ss = &colours.syntaxes;
         let syntax = ss

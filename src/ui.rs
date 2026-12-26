@@ -629,6 +629,17 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
         return draw_picture(f, app, body, &path);
     }
 
+    // A table's heading keeps the top row while the rest scrolls under it.
+    let table = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("tsv"));
+    let pinned = table && app.pin_head && !app.plain && !app.editing && body.height > 3;
+    let head_row = Rect { height: 1, ..body };
+    let body = if pinned { Rect { y: body.y + 1, height: body.height - 1, ..body } } else { body };
+    (app.preview_height, app.preview_top) = (body.height as usize, body.y);
+    if app.shift_for.as_deref() != Some(path.as_path()) {
+        (app.shift_for, app.shift) = (Some(path.clone()), 0);
+    }
+    let shift = app.shift;
+
     let h = body.height as usize;
     // Marked in the text: what Ctrl+F looks for, else the search's hits.
     let finding = app.find.active;
@@ -653,6 +664,9 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
             app.line_cursor = Some(c.clamp(app.preview_scroll, (app.preview_scroll + h).saturating_sub(1).min(last)));
         }
     }
+    if pinned && len > 1 {
+        app.preview_scroll = app.preview_scroll.max(1); // line 1 is the heading, above
+    }
     let scroll = app.preview_scroll;
     let picked = app.line_cursor;
     let picked_style = Style::default().bg(Color::Indexed(if crate::highlight::prefers_dark_cached() { 24 } else { 153 }));
@@ -668,9 +682,16 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
         _ => vec![],
     };
     // While reading, a CSV is a table and Markdown is drawn; `v` for plain.
-    let view = if typing.is_none() && !plain { crate::render::View::of(&path, &doc.lines) } else { None };
-    let lines: Vec<Line> = (scroll..(scroll + h).min(doc.lines.len()))
-        .map(|i| {
+    let view = if typing.is_none() { crate::render::View::of(&path, &doc.lines, plain) } else { None };
+    // How far sideways, in characters: whole columns of a table.
+    let (shift, skip) = match &view {
+        Some(crate::render::View::Table(widths, _)) => {
+            let cols = shift.min(widths.len().saturating_sub(1));
+            (cols, widths[..cols].iter().sum::<usize>() + 3 * cols)
+        }
+        _ => (shift.min(60), shift.min(60) * 8),
+    };
+    let row = |i: usize| -> Line<'static> {
             let drawn = view.as_ref().map(|v| v.line(&doc.lines, i));
             let drawn_text: Option<String> = drawn.as_ref().map(|p| p.iter().map(|(_, t)| t.as_str()).collect());
             let pieces = match &drawn {
@@ -688,7 +709,7 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
                     Span::styled(format!("{:>width$} ", i + 1), dim())
                 };
                 let mut spans = vec![gutter];
-                spans.extend(overlay(&pieces, &marks, mark()));
+                spans.extend(clip(overlay(&pieces, &marks, mark()), skip, text_width));
                 let line = Line::from(spans);
                 return if picked == Some(i) {
                     line.style(picked_style)
@@ -718,9 +739,18 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
             let mut spans = vec![Span::styled(format!("{:>width$} ", i + 1), number)];
             spans.extend(clip(overlay(&pieces, &marks, style), hscroll, text_width));
             Line::from(spans)
-        })
-        .collect();
+    };
+    let lines: Vec<Line> = (scroll..(scroll + h).min(doc.lines.len())).map(&row).collect();
+    let heading = (pinned && !doc.lines.is_empty()).then(|| {
+        let line = row(0);
+        let style = line.style.add_modifier(Modifier::UNDERLINED);
+        line.style(style)
+    });
+    app.shift = shift;
     f.render_widget(Paragraph::new(lines), body);
+    if let Some(heading) = heading {
+        f.render_widget(Paragraph::new(heading), head_row);
+    }
     // The map and the blame sit at the right edge, or beside the tree's
     // box when that is open there.
     let beside = app.sidebar && app.tree_side == Side::Right && app.list_area.width > 0;

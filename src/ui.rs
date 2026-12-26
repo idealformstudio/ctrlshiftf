@@ -81,6 +81,39 @@ fn draw_panes(f: &mut Frame, app: &mut App) {
     draw_status(f, app, status);
 }
 
+/// The whole file as a narrow box at the right while finding: a mark where
+/// the text is found, brighter for the one the cursor is on, and a shade
+/// over the part of the file on screen.
+fn draw_map(f: &mut Frame, body: Rect, len: usize, shown: std::ops::Range<usize>, found: &[usize], at: usize) {
+    if body.width < 30 || body.height < 4 {
+        return;
+    }
+    let area = Rect { x: body.right() - 4, width: 4, ..body };
+    let block = Block::bordered().border_style(Style::default().fg(Color::Blue));
+    let inner = block.inner(area);
+    // One row of the box is this many lines; a short file is not stretched.
+    let rows = inner.height as usize;
+    let per = len.div_ceil(rows).max(1);
+    let lines: Vec<Line> = (0..rows)
+        .map(|row| {
+            let slice = row * per..(row + 1) * per;
+            let has = |line: &usize| slice.contains(line);
+            let text = if has(&at) && found.contains(&at) {
+                Span::styled("◀━", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+            } else if found.iter().any(has) {
+                Span::styled("━━", Style::default().fg(Color::Yellow))
+            } else {
+                Span::raw("  ")
+            };
+            let on_screen = slice.start < shown.end && shown.start < slice.end && slice.start < len;
+            if on_screen { Line::from(text).style(faint_bar()) } else { Line::from(text) }
+        })
+        .collect();
+    f.render_widget(Clear, area);
+    f.render_widget(block, area);
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
 /// First row to draw so that `cursor` stays on screen.
 fn follow(offset: &mut usize, cursor: usize, height: usize) {
     if cursor < *offset {
@@ -382,6 +415,11 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_widget(Paragraph::new(Line::styled(note.clone(), dim())), body);
         return;
     }
+    // While finding: the lines it is found on, for the map of the file.
+    let found: Vec<usize> = match &re {
+        Some(r) if finding => (0..doc.lines.len()).filter(|&i| r.is_match(&doc.lines[i])).collect(),
+        _ => vec![],
+    };
     let lines: Vec<Line> = (scroll..(scroll + h).min(doc.lines.len()))
         .map(|i| {
             let pieces = doc.pieces(i);
@@ -429,6 +467,9 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
     f.render_widget(Paragraph::new(lines), body);
+    if !found.is_empty() {
+        draw_map(f, body, len, scroll..scroll + h, &found, app.find.at.0);
+    }
     if let Some(((row, col), _, hscroll)) = typing {
         if (scroll..scroll + h).contains(&row) {
             let x = app.text_x + (col - hscroll) as u16;

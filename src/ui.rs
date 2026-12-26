@@ -582,7 +582,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             match (app.mode, app.sidebar) {
             (Mode::Browse, true) if app.filtering => "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab  Tab into the tree  Esc all files  Ctrl+F again: search in files",
             (Mode::Browse, true) if !app.tree_filter.is_empty() => "↑↓ move  →← open, close folder  Enter into file  t keep as tab  / change the filter  Esc all files  Ctrl+Shift+F search  q quit",
-            (Mode::Browse, true) => "↑↓ move  →← open, close folder  Enter into file  Tab into file, box stays  / Ctrl+F filter  t keep as tab  [ ] tabs  c changed only  Ctrl+N new  r rename  D delete  m micro  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
+            (Mode::Browse, true) => "↑↓ move  →← open, close folder  Enter into file  Tab into file, box stays  / Ctrl+F filter  t keep as tab  [ ] tabs  c changed only  Ctrl+N new  r rename  Del delete  m micro  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
             (Mode::Search, true) => "↑↓ jk hits  Tab next file  Enter into file  m micro  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",

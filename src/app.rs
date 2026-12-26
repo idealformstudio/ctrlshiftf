@@ -873,11 +873,15 @@ impl App {
             KeyCode::Char('t') if commands => self.keep_tab(),
             KeyCode::Char(']') if commands => self.cycle_tab(1),
             KeyCode::Char('[') if commands => self.cycle_tab(-1),
-            // In the tree: r a new name, D delete (asked twice).
-            KeyCode::Char(c @ ('r' | 'D')) if commands && self.in_tree() => {
+            // In the tree: r a new name; Delete, Shift+Backspace or D
+            // delete (asked twice).
+            KeyCode::Char('r' | 'D') | KeyCode::Delete | KeyCode::Backspace if commands && self.in_tree() => {
+                if k.code == KeyCode::Backspace && !k.modifiers.contains(KeyModifiers::SHIFT) {
+                    return None;
+                }
                 let e = self.tree.entries.get(self.tree_cursor)?;
                 let (path, name) = (e.path.clone(), e.name.clone());
-                if c == 'r' {
+                if k.code == KeyCode::Char('r') {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);
                     self.prompt = Some((Ask::Rename(path), name));
                 } else if asked == Some(Pending::Delete) {
@@ -885,7 +889,7 @@ impl App {
                 } else {
                     self.pending = Some(Pending::Delete);
                     let all = if path.is_dir() { " and all in it" } else { "" };
-                    self.message = Some(format!("delete {name}{all}? D again deletes it"));
+                    self.message = Some(format!("delete {name}{all}? the same key again deletes it"));
                 }
             }
             KeyCode::Char('m') if commands => return self.external(),
@@ -1813,10 +1817,13 @@ mod tests {
         assert!(d.path().join("src/deep/c.py").is_file() && !d.path().join("src/deep/b.py").exists());
         assert!(app.tabs[0].path.ends_with("c.py"));
         assert_eq!(app.tree.entries[app.tree_cursor].name, "c.py");
-        // D asks, D again deletes and closes the tab
-        app.key(key(KeyCode::Char('D')));
+        // Delete asks, Delete again deletes and closes the tab
+        app.key(key(KeyCode::Delete));
         assert!(d.path().join("src/deep/c.py").exists(), "asked first");
-        app.key(key(KeyCode::Char('D')));
+        app.key(key(KeyCode::Backspace));
+        assert!(d.path().join("src/deep/c.py").exists(), "Backspace alone does not delete");
+        app.key(key(KeyCode::Delete));
+        app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
         assert!(!d.path().join("src/deep/c.py").exists() && app.tabs.is_empty());
     }
 

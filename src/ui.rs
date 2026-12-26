@@ -7,7 +7,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
-use crate::app::{App, Mode, Row};
+use crate::app::{App, Mode, Row, Side};
 use crate::highlight::overlay;
 use crate::tree;
 
@@ -27,7 +27,6 @@ fn selected() -> Style {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     draw_panes(f, app);
-    draw_picker(f, app);
 }
 
 fn draw_panes(f: &mut Frame, app: &mut App) {
@@ -41,29 +40,50 @@ fn draw_panes(f: &mut Frame, app: &mut App) {
         draw_status(f, app, status);
         return;
     }
-    // The tree's pane fits its names, within limits; the search's, and a
-    // width set by hand, is a share of the window.
     let share = |pct: u16| (main.width as u32 * pct as u32 / 100) as u16;
-    let width = if app.mode == Mode::Browse && !app.sidebar_fixed {
-        (app.tree.name_width() as u16 + 2).clamp(share(20), share(45))
-    } else {
-        share(app.sidebar_pct)
+    if app.mode == Mode::Search {
+        // The search has its own strip: its hits need the file beside them.
+        let [left, right] =
+            Layout::horizontal([Constraint::Length(share(app.sidebar_pct)), Constraint::Min(0)]).areas(main);
+        app.divider_x = Some(left.x + left.width.saturating_sub(1));
+        app.list_area = left;
+        app.preview_area = right;
+        let block = Block::new().borders(Borders::RIGHT).border_style(dim());
+        let inner = block.inner(left);
+        f.render_widget(block, left);
+        draw_search(f, app, inner);
+        draw_preview(f, app, right);
+        draw_status(f, app, status);
+        return;
+    }
+    // The tree floats over the file, which keeps the full width and does
+    // not move: on the right, where lines seldom reach, or where CSF_TREE
+    // says. At a side the box fits the tree's names, within limits, unless
+    // its width was set by hand; along the bottom it is as wide as the
+    // file. The row with the file's path, or the tabs, stays in sight.
+    app.preview_area = main;
+    draw_preview(f, app, main);
+    let width = if app.sidebar_fixed { share(app.sidebar_pct) } else { app.tree.name_width() as u16 + 3 };
+    let width = width.clamp(share(20), share(45)).min(main.width);
+    let tall = Rect { y: main.y + 1, width, height: main.height.saturating_sub(1), ..main };
+    let low = (main.height * 2 / 5).max(6).min(main.height.saturating_sub(1));
+    let area = match app.tree_side {
+        Side::Right => Rect { x: main.right() - width, ..tall },
+        Side::Left => tall,
+        Side::Bottom => Rect { y: main.bottom() - low, height: low, ..main },
     };
-    let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(0)]).areas(main);
-    app.divider_x = Some(left.x + left.width.saturating_sub(1));
-    app.list_area = left;
-    app.preview_area = right;
-    let block = Block::new().borders(Borders::RIGHT).border_style(dim());
-    let inner = block.inner(left);
-    f.render_widget(block, left);
-    match app.mode {
-        Mode::Browse => draw_tree(f, app, inner),
-        Mode::Search => draw_search(f, app, inner),
-    }
-    draw_preview(f, app, right);
-    if app.mode == Mode::Browse {
-        draw_long_name(f, app, inner, main);
-    }
+    app.divider_x = match app.tree_side {
+        Side::Right => Some(area.x),
+        Side::Left => Some(area.right().saturating_sub(1)),
+        Side::Bottom => None,
+    };
+    app.list_area = area;
+    let block = Block::bordered().border_style(Style::default().fg(Color::Blue));
+    let inner = block.inner(area);
+    f.render_widget(Clear, area);
+    f.render_widget(block, area);
+    draw_tree(f, app, inner);
+    draw_long_name(f, app, inner, main);
     draw_status(f, app, status);
 }
 
@@ -124,8 +144,9 @@ fn tree_row(e: &tree::Entry) -> Line<'static> {
     Line::from(vec![Span::raw("  ".repeat(e.depth)), Span::styled(marker, dim()), Span::styled(e.name.clone(), style)])
 }
 
-/// The tree's row under the cursor again, running on over the file, when
-/// the pane cuts its name short. Only while the keyboard is in the tree.
+/// The tree's row under the cursor again, running out over the file,
+/// when the box cuts its name short. Only while the keyboard is in the
+/// tree.
 fn draw_long_name(f: &mut Frame, app: &App, pane: Rect, main: Rect) {
     let Some(e) = app.tree.entries.get(app.tree_cursor) else { return };
     let row = tree_row(e).style(selected());
@@ -133,7 +154,10 @@ fn draw_long_name(f: &mut Frame, app: &App, pane: Rect, main: Rect) {
     if row.width() <= pane.width as usize || y >= pane.bottom() || app.active.is_some() || app.line_cursor.is_some() {
         return;
     }
-    let area = Rect { x: pane.x, y, width: (row.width() as u16 + 1).min(main.width), height: 1 };
+    let width = (row.width() as u16).min(main.width);
+    // away from the edge the box sits at
+    let x = if app.tree_side == Side::Right { pane.right() - width } else { pane.x };
+    let area = Rect { x, y, width, height: 1 };
     f.render_widget(Clear, area);
     f.render_widget(Paragraph::new(row), area);
 }
@@ -243,7 +267,7 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
 fn draw_tabs(f: &mut Frame, app: &App, area: Rect, shown: &str) {
     let name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // The tab on screen carries the file's path; the rest, names.
-    let label = |on: bool, short: String| if on && app.picker.is_none() { shown.to_string() } else { short };
+    let label = |on: bool, short: String| if on { shown.to_string() } else { short };
     let style = |on: bool| if on { selected().add_modifier(Modifier::BOLD) } else { Style::default() };
     // While browsing, the browsed file leads the bar in italics; inside a
     // tab only the kept files show.
@@ -410,44 +434,6 @@ fn clip(spans: Vec<Span<'static>>, mut skip: usize, mut width: usize) -> Vec<Spa
     out
 }
 
-/// The file picker: a box at the top centre, over the panes.
-fn draw_picker(f: &mut Frame, app: &mut App) {
-    let Some(picker) = app.picker.as_mut() else { return };
-    let screen = f.area();
-    let width = screen.width.saturating_sub(4).min(90);
-    let height = screen.height.saturating_sub(3).min(16);
-    if width < 20 || height < 4 {
-        return;
-    }
-    let area = Rect { x: screen.x + (screen.width - width) / 2, y: screen.y, width, height };
-    f.render_widget(Clear, area);
-    let block = Block::bordered()
-        .border_style(Style::default().fg(Color::Blue))
-        .title(format!(" go to file  {}/{} ", picker.len(), picker.total()));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let [input, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
-    f.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(picker.query.clone(), Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled("▏", Style::default().fg(Color::Blue)),
-        ])),
-        input,
-    );
-    let h = list.height as usize;
-    follow(&mut picker.offset, picker.cursor, h);
-    let lines: Vec<Line> = (picker.offset..picker.offset + h)
-        .filter_map(|row| Some((row, picker.get(row)?)))
-        .map(|(row, file)| {
-            // the folder dim, the file's own name plain
-            let cut = file.rfind('/').map_or(0, |i| i + 1);
-            let line = Line::from(vec![Span::styled(file[..cut].to_string(), dim()), Span::raw(file[cut..].to_string())]);
-            if row == picker.cursor { line.style(selected()) } else { line }
-        })
-        .collect();
-    f.render_widget(Paragraph::new(lines), list);
-}
-
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let line = if let Some(m) = &app.message {
         Line::styled(m.clone(), Style::default().fg(Color::Red))
@@ -467,21 +453,19 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(format!("  {count}Enter ↓ next  ↑ previous  Esc done  Ctrl+F again: all files"), dim()),
         ])
     } else {
-        let hints = if app.picker.is_some() {
-            "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab, the tree follows  Esc cancel"
-        } else if app.editing {
+        let hints = if app.editing {
             "typing  Ctrl+S save  Ctrl+F find  Ctrl+O other file  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+W close"
         } else if app.line_cursor.is_some() && app.active.is_some() {
             "↑↓ move in the file  d u half page  Ctrl+F find  Ctrl+O other file  Enter type here  m micro  ← h to the explorer  Ctrl+←/→ explorer and tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
             "↑↓ pick line  d u half page  Ctrl+F find  Ctrl+O other file  Enter type here  m micro  ← back to the tree  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {
-            "→ back into the file  Enter type in it  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P file"
+            "→ back into the file  Enter type in it  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P go to file"
         } else {
             match (app.mode, app.sidebar) {
-            (Mode::Browse, true) if app.filtering => "words of the path, *.py, !not  Tab or ↓ into the tree  Esc all files",
+            (Mode::Browse, true) if app.filtering => "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab  Tab into the tree  Esc all files",
             (Mode::Browse, true) if !app.tree_filter.is_empty() => "↑↓ move  → open / into file  ← close  Enter type in it  t keep as tab  Shift+Tab change the filter  Esc all files  Ctrl+Shift+F search  q quit",
-            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Shift+Tab filter files  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
+            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Shift+Tab filter  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
             (Mode::Search, true) => "↑↓ jk hits  Tab next file  → l into file  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",

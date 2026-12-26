@@ -10,7 +10,6 @@ use crate::edit::{Editor, Saved};
 use crate::editor::Target;
 use crate::highlight::{Colours, Doc};
 use crate::find::Find;
-use crate::picker::Picker;
 use crate::search::{FileHits, Msg, Query, Searcher};
 use crate::tree::Tree;
 
@@ -62,11 +61,28 @@ enum Pending {
     Overwrite,
 }
 
+/// Where the tree's box floats over the file: `CSF_TREE=right`, `left` or
+/// `bottom`. Right unless told otherwise: lines of code seldom reach there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    Right,
+    Left,
+    Bottom,
+}
+
+impl Side {
+    fn from_env() -> Side {
+        match std::env::var("CSF_TREE").as_deref() {
+            Ok("left") => Side::Left,
+            Ok("bottom") => Side::Bottom,
+            _ => Side::Right,
+        }
+    }
+}
+
 pub struct App {
     pub root: PathBuf,
     pub mode: Mode,
-    /// The file picker, while it is open over everything else.
-    pub picker: Option<Picker>,
     /// Files kept open. The file pane shows `tabs[active]`, or with no
     /// active tab the preview: whatever the tree or the search is on.
     pub tabs: Vec<Tab>,
@@ -86,6 +102,7 @@ pub struct App {
     /// (Alt+Left/Right or dragging the divider); the tree fits its names.
     pub sidebar_pct: u16,
     pub sidebar_fixed: bool,
+    pub tree_side: Side,
     dragging: bool,
     pub tree: Tree,
     pub tree_cursor: usize,
@@ -149,7 +166,6 @@ impl App {
             tree: Tree::new(root.clone(), false),
             root,
             mode: Mode::Browse,
-            picker: None,
             tabs: vec![],
             active: None,
             editing: false,
@@ -161,6 +177,7 @@ impl App {
             trail: [None, None],
             sidebar_pct: 30,
             sidebar_fixed: false,
+            tree_side: Side::from_env(),
             dragging: false,
             tree_cursor: 0,
             tree_offset: 0,
@@ -253,10 +270,6 @@ impl App {
 
     /// The selected file or folder, and the hit's line in search mode.
     pub fn selected(&self) -> Option<(PathBuf, Option<usize>)> {
-        // The picker's file shows while it is open.
-        if let Some(file) = self.picker.as_ref().and_then(Picker::selected) {
-            return Some((self.root.join(file), None));
-        }
         if let Some(tab) = self.active.and_then(|i| self.tabs.get(i)) {
             return Some((tab.path.clone(), None));
         }
@@ -428,9 +441,6 @@ impl App {
     /// Ctrl+F: find in the file on screen. Pressed again, or with no file
     /// to look in, it is the search pane, with the text taken along.
     fn start_find(&mut self) {
-        if self.picker.is_some() {
-            return;
-        }
         if self.find.active || !self.selected().is_some_and(|(path, _)| path.is_file()) {
             let text = std::mem::take(&mut self.find).text;
             self.show_search();
@@ -525,8 +535,6 @@ impl App {
                 editor.insert(text);
             }
             self.follow_editor();
-        } else if let Some(picker) = self.picker.as_mut() {
-            picker.edit(|q| q.push_str(text.trim()));
         } else if self.mode == Mode::Search && self.typing {
             self.edit(|t| t.push_str(text.lines().next().unwrap_or("")));
         } else if self.in_field() {
@@ -559,12 +567,12 @@ impl App {
             }
             self.find = Find::default(); // a command: done finding
         }
-        if (ctrl || alt) && matches!(k.code, KeyCode::Char('o' | 'O')) && self.picker.is_none() {
+        if (ctrl || alt) && matches!(k.code, KeyCode::Char('o' | 'O')) {
             self.other_file();
             return Action::None;
         }
         // While typing in a file the keys are the file's: Ctrl+C copies.
-        if self.editing && self.picker.is_none() {
+        if self.editing {
             if k.code == KeyCode::Esc {
                 self.editing = false;
                 return Action::None;
@@ -581,10 +589,6 @@ impl App {
         }
         if ctrl && matches!(k.code, KeyCode::Char('c' | 'q')) {
             return Action::Quit;
-        }
-        if self.picker.is_some() {
-            self.picker_key(k, ctrl, alt);
-            return Action::None;
         }
         if let Some(action) = self.tab_key(k, ctrl, alt, asked) {
             return action;
@@ -711,14 +715,13 @@ impl App {
     }
 
     fn pane_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) -> Action {
-        // Ctrl+Shift+P, go to file: Alt+P anywhere, Ctrl+P outside the
-        // search (where it is the previous hit).
+        // Ctrl+Shift+P, go to file: the tree with the cursor in its filter,
+        // emptied. Alt+P anywhere, Ctrl+P outside the search (where it is
+        // the previous hit).
         if matches!(k.code, KeyCode::Char('p' | 'P')) && (alt || (ctrl && self.mode == Mode::Browse)) {
-            self.picker = Some(Picker::new(&self.root, self.tree.hidden));
-            self.editing = false;
-            if self.active.is_none() {
-                self.line_cursor = None;
-            }
+            self.show_tree();
+            self.narrow_tree(String::clear);
+            self.filtering = true;
             return Action::None;
         }
         // Ctrl+Shift+B hides or shows the left pane; Ctrl+Shift+E shows the
@@ -820,37 +823,9 @@ impl App {
         }
     }
 
-    fn picker_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) {
-        let Some(picker) = self.picker.as_mut() else { return };
-        match k.code {
-            KeyCode::Esc => self.picker = None,
-            // The tree follows: open the folders down to the file.
-            KeyCode::Enter => {
-                let chosen = picker.selected().map(|f| self.root.join(f));
-                self.picker = None;
-                if let Some(path) = chosen {
-                    self.mode = Mode::Browse;
-                    self.reveal(&path);
-                    self.open_tab(path);
-                }
-            }
-            KeyCode::Up => picker.move_by(-1),
-            KeyCode::Down => picker.move_by(1),
-            KeyCode::Char('p') if ctrl => picker.move_by(-1),
-            KeyCode::Char('n') if ctrl => picker.move_by(1),
-            KeyCode::PageUp => picker.move_by(-10),
-            KeyCode::PageDown => picker.move_by(10),
-            KeyCode::Char('u') if ctrl => picker.edit(String::clear),
-            KeyCode::Backspace => picker.edit(|q| {
-                q.pop();
-            }),
-            KeyCode::Char(c) if !ctrl && !alt => picker.edit(|q| q.push(c)),
-            _ => {}
-        }
-    }
-
     pub fn show_tree(&mut self) {
         self.switch_tab(None); // the keyboard goes to the tree
+        self.line_cursor = None;
         self.filtering = false;
         if self.mode == Mode::Search {
             self.leave_search();
@@ -895,7 +870,7 @@ impl App {
     /// there, else the file's, coloured down to `upto`.
     pub fn view_doc(&mut self, path: &Path, upto: usize) -> &Doc {
         let edited = self.active.and_then(|i| self.tabs.get(i)).is_some_and(|t| t.path == path && t.editor.is_some());
-        if !edited || self.picker.is_some() {
+        if !edited {
             return self.doc(path, upto);
         }
         let App { tabs, active, colours, .. } = self;
@@ -908,7 +883,7 @@ impl App {
     /// and the first column shown once the cursor fits in `width` columns.
     #[allow(clippy::type_complexity)]
     pub fn edit_view(&mut self, width: usize) -> Option<((usize, usize), Option<((usize, usize), (usize, usize))>, usize)> {
-        if !self.editing || self.picker.is_some() {
+        if !self.editing {
             return None;
         }
         let editor = self.editor()?;
@@ -1145,7 +1120,16 @@ impl App {
                 self.filtering = false;
                 self.narrow_tree(String::clear);
             }
-            KeyCode::Tab | KeyCode::Enter | KeyCode::Down => self.filtering = false,
+            KeyCode::Tab => self.filtering = false,
+            // ↑↓ choose without leaving the field; Enter opens the file.
+            KeyCode::Up => self.tree_cursor = self.tree_cursor.saturating_sub(1),
+            KeyCode::Down => self.tree_cursor = (self.tree_cursor + 1).min(self.tree.entries.len().saturating_sub(1)),
+            KeyCode::Enter => {
+                if let Some(path) = self.tree.entries.get(self.tree_cursor).filter(|e| !e.dir).map(|e| e.path.clone()) {
+                    self.filtering = false;
+                    self.open_tab(path);
+                }
+            }
             KeyCode::Char('u') if ctrl => self.narrow_tree(String::clear),
             KeyCode::Backspace => self.narrow_tree(|t| {
                 t.pop();
@@ -1189,18 +1173,21 @@ impl App {
     // ---- mouse ---------------------------------------------------------
 
     pub fn mouse(&mut self, m: MouseEvent) -> Action {
-        if self.picker.is_some() {
-            return Action::None;
-        }
         let at = Position { x: m.column, y: m.row };
-        let in_preview = self.preview_area.contains(at);
+        // the tree floats over the file: a click on it is the tree's
         let in_list = self.list_area.contains(at);
+        let in_preview = !in_list && self.preview_area.contains(at);
         let on_divider = self.divider_x == Some(m.column) && self.main_area.contains(at);
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) if on_divider => self.dragging = true,
             MouseEventKind::Drag(MouseButton::Left) if self.dragging => {
                 let w = self.main_area.width.max(1) as u32;
-                let x = m.column.saturating_sub(self.main_area.x) as u32 + 1;
+                // the edge dragged is the right one, but the left one of
+                // a tree on the right
+                let x = match (self.mode, self.tree_side) {
+                    (Mode::Browse, Side::Right) => self.main_area.right().saturating_sub(m.column) as u32,
+                    _ => m.column.saturating_sub(self.main_area.x) as u32 + 1,
+                };
                 self.sidebar_fixed = true;
                 self.sidebar_pct = ((x * 100 / w) as u16).clamp(15, 70);
             }
@@ -1477,24 +1464,24 @@ mod tests {
     }
 
     #[test]
-    fn picker_previews_and_enter_reveals_the_file_in_the_tree() {
+    fn ctrl_shift_p_filters_the_tree_and_enter_opens_a_tab() {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("src/sales")).unwrap();
         std::fs::write(d.path().join("src/sales/input.py"), "x\n").unwrap();
+        std::fs::write(d.path().join("src/sales/notes.md"), "x\n").unwrap();
         std::fs::write(d.path().join("readme.md"), "x\n").unwrap();
         let mut app = App::new(d.path().to_path_buf());
         app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT));
-        for c in "sales py".chars() {
+        for c in "md".chars() {
             app.key(key(KeyCode::Char(c)));
         }
-        assert!(app.selected().unwrap().0.ends_with("src/sales/input.py"), "previewed while picking");
+        assert!(app.selected().unwrap().0.ends_with("src/sales/notes.md"), "the first hit shows");
+        app.key(key(KeyCode::Down));
+        assert!(app.filtering && app.selected().unwrap().0.ends_with("readme.md"), "↓ chooses, still in the field");
         app.key(key(KeyCode::Enter));
-        assert!(app.picker.is_none());
-        assert_eq!(app.tree.entries[app.tree_cursor].name, "input.py");
-        assert_eq!((app.tabs.len(), app.active), (1, Some(0)), "the picker opens a tab");
+        assert_eq!((app.tabs.len(), app.active, app.sidebar), (1, Some(0), false), "opened as a tab, full width");
         app.key(ctrl('p'));
-        app.key(key(KeyCode::Esc));
-        assert_eq!(app.tree.entries[app.tree_cursor].name, "input.py", "Esc changes nothing");
+        assert!(app.filtering && app.tree_filter.is_empty() && app.sidebar && app.active.is_none());
     }
 
     #[test]

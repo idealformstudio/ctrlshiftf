@@ -4,7 +4,6 @@ mod edit;
 mod editor;
 mod find;
 mod highlight;
-mod picker;
 mod search;
 mod tree;
 mod ui;

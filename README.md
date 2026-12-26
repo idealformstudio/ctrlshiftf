@@ -14,6 +14,9 @@ csf ~/dev/repo   # another folder
 csf -s orders    # straight into a search
 ```
 
+csf opens on its name in large letters with the four keys to start from;
+the first key takes it away.
+
 **File first.** The file has the whole width and never moves. The tree and
 the search are boxes that float over its right side, where lines of code
 seldom reach, and they step aside when you go into a file: Enter goes in,

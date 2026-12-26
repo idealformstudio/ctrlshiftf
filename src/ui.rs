@@ -117,6 +117,53 @@ fn draw_blame(f: &mut Frame, app: &mut App, body: Rect, path: &std::path::Path, 
     }
 }
 
+/// CTRL, SHIFT and F in letters five rows high.
+const BANNER: [&str; 17] = [
+    " ████ █████ ████  █    ",
+    "█       █   █   █ █    ",
+    "█       █   ████  █    ",
+    "█       █   █  █  █    ",
+    " ████   █   █   █ █████",
+    "",
+    " ████ █   █ ███ █████ █████",
+    "█     █   █  █  █       █  ",
+    " ███  █████  █  ████    █  ",
+    "    █ █   █  █  █       █  ",
+    "████  █   █ ███ █       █  ",
+    "",
+    "█████",
+    "█    ",
+    "████ ",
+    "█    ",
+    "█    ",
+];
+
+/// The opening screen, before any key: the name in large letters where
+/// there is room, and the keys to start with.
+fn draw_splash(f: &mut Frame, area: Rect) {
+    let keys = [
+        ("↑ ↓  Enter", "browse the tree, go into a file"),
+        ("Ctrl+P", "go to a file by name"),
+        ("Ctrl+Shift+F", "search in all files"),
+        ("Ctrl+Shift+P", "every command, with its key"),
+    ];
+    let blue = Style::default().fg(Color::Blue);
+    let mut lines: Vec<Line> = vec![];
+    if area.height as usize >= BANNER.len() + keys.len() + 4 && area.width >= 34 {
+        lines.extend(BANNER.iter().map(|row| Line::styled(format!("   {row}"), blue)));
+    } else {
+        lines.push(Line::styled("   ctrl shift f", blue.add_modifier(Modifier::BOLD)));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::raw(""));
+    lines.extend(keys.iter().map(|(key, what)| {
+        Line::from(vec![Span::styled(format!("   {key:<14}"), Style::default().add_modifier(Modifier::BOLD)), Span::styled(*what, dim())])
+    }));
+    let top = area.height.saturating_sub(lines.len() as u16) / 3;
+    let area = Rect { y: area.y + top, height: area.height - top, ..area };
+    f.render_widget(Paragraph::new(lines), area);
+}
+
 /// The command palette: a box at the top centre, over everything. A
 /// command's key is at the end of its row.
 fn draw_palette(f: &mut Frame, app: &App) {
@@ -124,8 +171,10 @@ fn draw_palette(f: &mut Frame, app: &App) {
     let screen = f.area();
     let shown = palette.shown();
     let width = screen.width.saturating_sub(4).min(60);
-    let height = (shown.len() as u16 + 3).min(screen.height.saturating_sub(2));
-    if width < 24 || height < 4 {
+    // (a row is kept for "nothing by that name": the box must not vanish
+    // while it still has the keyboard)
+    let height = (shown.len().max(1) as u16 + 3).min(screen.height.saturating_sub(1));
+    if width < 10 || height < 3 {
         return;
     }
     let area = Rect { x: screen.x + (screen.width - width) / 2, y: screen.y, width, height };
@@ -166,6 +215,10 @@ fn draw_palette(f: &mut Frame, app: &App) {
             if i == palette.cursor { line.style(selected()) } else { line }
         })
         .collect();
+    if shown.is_empty() {
+        let none = Line::styled(" no command by that name: Backspace, or Esc to close", dim());
+        return f.render_widget(Paragraph::new(none), list);
+    }
     f.render_widget(Paragraph::new(lines), list);
 }
 
@@ -459,6 +512,9 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
         draw_tabs(f, app, head, "");
         f.render_widget(Clear, body);
         return;
+    }
+    if app.splash {
+        return draw_splash(f, body);
     }
     let Some((path, focus)) = app.selected() else { return };
     let line = app.line_cursor.map(|c| c + 1).or(focus);

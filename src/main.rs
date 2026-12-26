@@ -60,6 +60,7 @@ fn csf() -> Result<()> {
     anyhow::ensure!(root.is_dir(), "{} is not a folder", root.display());
     let mut app = app::App::new(root);
     if let Some(text) = args.search {
+        app.splash = false;
         app.start_search(Some(text));
     }
     let enhanced = enter()?;

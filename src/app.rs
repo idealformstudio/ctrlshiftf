@@ -103,6 +103,8 @@ pub struct App {
     pub prompt: Option<(Ask, String)>,
     /// The command palette, while it is open over everything.
     pub palette: Option<Palette>,
+    /// The opening screen, until the first key or click.
+    pub splash: bool,
     /// `B`: who changed each line last, beside the file while reading it;
     /// kept for the file it was asked for.
     pub blame_on: bool,
@@ -201,6 +203,7 @@ impl App {
             pending: None,
             prompt: None,
             palette: None,
+            splash: true,
             blame_on: false,
             blame_note: None,
             blame: None,
@@ -419,6 +422,7 @@ impl App {
     // ---- keys ----------------------------------------------------------
 
     pub fn key(&mut self, k: KeyEvent) -> Action {
+        self.splash = false;
         self.message = None;
         self.notice = None;
         let asked = self.pending.take();
@@ -1478,6 +1482,7 @@ impl App {
     // ---- mouse ---------------------------------------------------------
 
     pub fn mouse(&mut self, m: MouseEvent) -> Action {
+        self.splash &= matches!(m.kind, MouseEventKind::Moved);
         let at = Position { x: m.column, y: m.row };
         // the tree floats over the file: a click on it is the tree's
         let in_list = self.list_area.contains(at);

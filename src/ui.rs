@@ -641,6 +641,7 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     let shift = app.shift;
 
     let h = body.height as usize;
+    app.total = (app.view_doc(&path, 0).lines.len(), table && !app.plain && !app.editing);
     // Marked in the text: what Ctrl+F looks for, else the search's hits.
     let finding = app.find.active;
     let re = app.find.regex().or_else(|| if app.mode == Mode::Search { app.query.regex() } else { None });
@@ -849,8 +850,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     };
     // Where the cursor is, at the right end as editors show it.
     let position = match app.position() {
-        Some((line, Some(col))) => format!(" Ln {line}, Col {col} "),
-        Some((line, None)) => format!(" Ln {line} "),
+        // where the cursor is, and of how many: lines, or rows of a table
+        Some((line, Some(col))) => format!(" Ln {line} of {}, Col {col} ", app.total.0),
+        Some((1, None)) if app.total.1 => format!(" heading, {} rows ", app.total.0.saturating_sub(1)),
+        Some((line, None)) if app.total.1 => format!(" Row {} of {} ", line - 1, app.total.0.saturating_sub(1)),
+        Some((line, None)) => format!(" Ln {line} of {} ", app.total.0),
         None => String::new(),
     };
     let [hints_area, position_area] =

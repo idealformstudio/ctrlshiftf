@@ -113,6 +113,9 @@ pub struct App {
     pub shift_for: Option<PathBuf>,
     /// `T`: a table's heading stays at the top while its rows scroll.
     pub pin_head: bool,
+    /// How many lines the file on screen has, and whether it is shown as
+    /// a table: for the bottom line, set as the file is drawn.
+    pub total: (usize, bool),
     /// The picture on screen, drawn once for the room it has.
     /// The find map on screen: its rows, and the lines each stands for.
     pub map: Option<(Rect, usize)>,
@@ -223,6 +226,7 @@ impl App {
             shift: 0,
             shift_for: None,
             pin_head: true,
+            total: (0, false),
             picture: None,
             map: None,
             blame_on: false,

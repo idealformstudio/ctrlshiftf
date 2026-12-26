@@ -144,16 +144,19 @@ fn draw_splash(f: &mut Frame, area: Rect) {
     let keys = [
         ("↑ ↓  Enter", "browse the tree, go into a file"),
         ("Ctrl+P", "go to a file by name"),
+        ("Ctrl+F", "find: a name in the tree, text in a file"),
         ("Ctrl+Shift+F", "search in all files"),
         ("Ctrl+Shift+P", "every command, with its key"),
     ];
     let blue = Style::default().fg(Color::Blue);
     let mut lines: Vec<Line> = vec![];
-    if area.height as usize >= BANNER.len() + keys.len() + 4 && area.width >= 34 {
+    if area.height as usize >= BANNER.len() + keys.len() + 6 && area.width >= 34 {
         lines.extend(BANNER.iter().map(|row| Line::styled(format!("   {row}"), blue)));
+        lines.push(Line::raw(""));
     } else {
         lines.push(Line::styled("   ctrl shift f", blue.add_modifier(Modifier::BOLD)));
     }
+    lines.push(Line::styled("   by idealformlabs", dim()));
     lines.push(Line::raw(""));
     lines.push(Line::raw(""));
     lines.extend(keys.iter().map(|(key, what)| {

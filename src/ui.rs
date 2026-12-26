@@ -470,11 +470,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         let hints = if app.picker.is_some() {
             "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab, the tree follows  Esc cancel"
         } else if app.editing {
-            "typing  Ctrl+S save  Ctrl+F find  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+W close"
+            "typing  Ctrl+S save  Ctrl+F find  Ctrl+O other file  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+W close"
         } else if app.line_cursor.is_some() && app.active.is_some() {
-            "↑↓ move in the file  d u half page  Ctrl+F find  Enter type here  m micro  ← h to the explorer  Ctrl+←/→ explorer and tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
+            "↑↓ move in the file  d u half page  Ctrl+F find  Ctrl+O other file  Enter type here  m micro  ← h to the explorer  Ctrl+←/→ explorer and tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
-            "↑↓ pick line  d u half page  Ctrl+F find  Enter type here  m micro  ← back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
+            "↑↓ pick line  d u half page  Ctrl+F find  Ctrl+O other file  Enter type here  m micro  ← back to the tree  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {
             "→ back into the file  Enter type in it  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P file"
         } else {

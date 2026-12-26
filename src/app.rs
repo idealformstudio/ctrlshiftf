@@ -76,8 +76,12 @@ pub struct App {
     pending: Option<Pending>,
     /// The left pane (tree or search); Ctrl+B hides it for a full-width file.
     pub sidebar: bool,
-    /// Enter hid it, to type across the full width; it is back after typing.
-    hid_for_typing: bool,
+    /// It stepped aside for the file the keyboard is in, which has the
+    /// full width; it is back when the keyboard leaves the file.
+    hid_for_file: bool,
+    /// The file the keyboard is in, or was in last, and the one before it,
+    /// each with its line: Ctrl+O goes between them.
+    trail: [Option<(PathBuf, usize)>; 2],
     /// Its width in percent, for the search and once set by hand
     /// (Alt+Left/Right or dragging the divider); the tree fits its names.
     pub sidebar_pct: u16,
@@ -153,7 +157,8 @@ impl App {
             notice: None,
             text_x: 0,
             sidebar: true,
-            hid_for_typing: false,
+            hid_for_file: false,
+            trail: [None, None],
             sidebar_pct: 30,
             sidebar_fixed: false,
             dragging: false,
@@ -301,6 +306,7 @@ impl App {
                 None => 0,
             };
             self.preview_key = key;
+            self.out_of_file();
             self.line_cursor = None;
         }
     }
@@ -364,9 +370,59 @@ impl App {
         }
         self.editing = true;
         self.typing = false;
-        self.hid_for_typing |= std::mem::replace(&mut self.sidebar, false);
+        self.into_file(&path);
         self.follow_editor();
         Action::None
+    }
+
+    /// The keyboard is in this file now: the left pane steps aside, and
+    /// the file is remembered with the one before it.
+    fn into_file(&mut self, path: &Path) {
+        self.hid_for_file |= std::mem::replace(&mut self.sidebar, false);
+        self.visit(path);
+    }
+
+    fn visit(&mut self, path: &Path) {
+        if self.trail[0].as_ref().is_none_or(|(p, _)| p != path) {
+            self.trail[1] = self.trail[0].take();
+            self.trail[0] = Some((path.to_path_buf(), 0));
+        }
+    }
+
+    /// The keyboard leaves the file: its line is kept for Ctrl+O, and the
+    /// left pane is back.
+    fn out_of_file(&mut self) {
+        if let (Some((_, line)), Some(at)) = (self.trail[0].as_mut(), self.line_cursor) {
+            *line = at;
+        }
+        self.sidebar |= std::mem::take(&mut self.hid_for_file);
+    }
+
+    /// Ctrl+O: back to the file the keyboard was in last; pressed in that
+    /// file, to the one before it.
+    fn other_file(&mut self) {
+        let here = self.line_cursor.and(self.selected()).map(|(path, _)| path);
+        let in_last = here.is_some() && here.as_ref() == self.trail[0].as_ref().map(|(path, _)| path);
+        self.out_of_file();
+        let Some((path, line)) = self.trail[in_last as usize].clone() else {
+            self.notice = Some("no other file yet".into());
+            return;
+        };
+        if let Some(i) = self.tabs.iter().position(|t| t.path == path) {
+            self.switch_tab(Some(i));
+            self.into_file(&path);
+            return;
+        }
+        self.switch_tab(None);
+        (self.mode, self.filtering) = (Mode::Browse, false);
+        if !self.reveal(&path) {
+            self.notice = Some("that file is gone".into());
+            return;
+        }
+        self.preview_key = Some((path.clone(), None));
+        self.preview_scroll = line.saturating_sub(self.preview_height / 3);
+        (self.line_cursor, self.follow_cursor) = (Some(line), true);
+        self.into_file(&path);
     }
 
     /// Ctrl+F: find in the file on screen. Pressed again, or with no file
@@ -439,11 +495,6 @@ impl App {
         self.sidebar_fixed = true;
     }
 
-    fn stop_typing(&mut self) {
-        self.editing = false;
-        self.sidebar |= std::mem::take(&mut self.hid_for_typing);
-    }
-
     /// The file and line on screen, for the editor program (`m`).
     fn external(&self) -> Option<Action> {
         let (path, hit) = self.selected().filter(|(p, _)| !p.is_dir())?;
@@ -508,10 +559,14 @@ impl App {
             }
             self.find = Find::default(); // a command: done finding
         }
+        if (ctrl || alt) && matches!(k.code, KeyCode::Char('o' | 'O')) && self.picker.is_none() {
+            self.other_file();
+            return Action::None;
+        }
         // While typing in a file the keys are the file's: Ctrl+C copies.
         if self.editing && self.picker.is_none() {
             if k.code == KeyCode::Esc {
-                self.stop_typing();
+                self.editing = false;
                 return Action::None;
             }
             let page = self.preview_height.saturating_sub(2).max(1);
@@ -592,6 +647,9 @@ impl App {
     /// Show tab `to`, or the preview with None, remembering where the
     /// tab being left was.
     fn switch_tab(&mut self, to: Option<usize>) {
+        if to.is_none() {
+            self.out_of_file(); // to the tree or the search
+        }
         if to == self.active {
             return;
         }
@@ -599,7 +657,8 @@ impl App {
             tab.scroll = self.preview_scroll;
             tab.line = self.line_cursor;
         }
-        self.stop_typing();
+        self.out_of_file();
+        self.editing = false;
         self.active = to;
         self.line_cursor = None;
         if let Some(tab) = to.and_then(|i| self.tabs.get(i)) {
@@ -609,6 +668,8 @@ impl App {
             self.follow_cursor = false;
             (self.typing, self.filtering) = (false, false);
             self.preview_key = Some((tab.path.clone(), None));
+            let path = tab.path.clone();
+            self.into_file(&path);
         }
     }
 
@@ -654,7 +715,7 @@ impl App {
         // search (where it is the previous hit).
         if matches!(k.code, KeyCode::Char('p' | 'P')) && (alt || (ctrl && self.mode == Mode::Browse)) {
             self.picker = Some(Picker::new(&self.root, self.tree.hidden));
-            self.stop_typing();
+            self.editing = false;
             if self.active.is_none() {
                 self.line_cursor = None;
             }
@@ -747,6 +808,7 @@ impl App {
         if self.active.is_some() {
             self.switch_tab(None); // the tab keeps its place
         } else {
+            self.out_of_file();
             self.line_cursor = None;
         }
     }
@@ -869,6 +931,9 @@ impl App {
         self.line_cursor = Some(line);
         self.follow_cursor = true;
         self.typing = false;
+        if let Some((path, _)) = self.selected() {
+            self.into_file(&path);
+        }
     }
 
     fn browse_key(&mut self, k: KeyEvent, ctrl: bool) -> Action {
@@ -897,6 +962,7 @@ impl App {
             // Up from the tree is its filter field; Esc drops the filter.
             KeyCode::BackTab => {
                 self.switch_tab(None);
+                self.line_cursor = None;
                 (self.filtering, self.sidebar) = (true, true);
             }
             KeyCode::Esc => self.narrow_tree(String::clear),
@@ -1147,9 +1213,10 @@ impl App {
                         editor.go_to(line, x + editor.hscroll);
                     }
                     self.follow_editor();
-                } else if self.selected().is_some_and(|(p, _)| !p.is_dir()) {
+                } else if let Some((path, _)) = self.selected().filter(|(p, _)| !p.is_dir()) {
                     self.line_cursor = Some(line);
                     self.follow_cursor = true;
+                    self.visit(&path); // the pane stays: the click was aimed at this spot
                 }
             }
             MouseEventKind::ScrollDown if in_preview => return self.scroll_preview(3),
@@ -1290,12 +1357,12 @@ mod tests {
         assert!(app.editing && app.tabs.len() == 1, "not closed on the first Ctrl+W");
         app.key(key(KeyCode::Backspace));
         app.key(key(KeyCode::Esc));
-        assert!(app.sidebar, "the pane is back after typing");
+        assert!(!app.sidebar, "still in the file: the pane stays aside");
         app.key(ctrl('s'));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "x = 1\ny = 20q\n");
         assert!(!app.tabs[0].dirty() && app.notice.as_deref() == Some("saved"));
         app.key(ctrl('w'));
-        assert!(app.tabs.is_empty());
+        assert!(app.tabs.is_empty() && app.sidebar, "closed: back in the tree, with its pane");
         assert!(matches!(app.key(ctrl('q')), Action::Quit));
         // a file csf would not write back exactly goes to the editor program
         app.key(key(KeyCode::Down));
@@ -1507,6 +1574,31 @@ mod tests {
     }
 
     #[test]
+    fn the_pane_steps_aside_in_a_file_and_ctrl_o_goes_between_two_files() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.py"), "1\n2\n3\n").unwrap();
+        std::fs::write(d.path().join("b.py"), "1\n2\n3\n").unwrap();
+        let mut app = App::new(d.path().to_path_buf());
+        let at = |app: &App| (app.selected().unwrap().0.file_name().unwrap().to_owned(), app.line_cursor);
+        app.key(key(KeyCode::Right));
+        assert!(!app.sidebar, "in a.py: full width");
+        app.key(key(KeyCode::Down));
+        app.key(key(KeyCode::Left));
+        assert!(app.sidebar && app.line_cursor.is_none(), "back in the tree, with its pane");
+        app.key(key(KeyCode::Down));
+        app.key(key(KeyCode::Right));
+        app.key(ctrl('o'));
+        assert_eq!(at(&app), ("a.py".into(), Some(1)), "the file before, on the line it was left at");
+        assert!(!app.sidebar);
+        app.key(ctrl('o'));
+        assert_eq!(at(&app), ("b.py".into(), Some(0)));
+        app.key(key(KeyCode::Left));
+        app.key(key(KeyCode::Up));
+        app.key(ctrl('o'));
+        assert_eq!(at(&app), ("b.py".into(), Some(0)), "from the tree: the file left last");
+    }
+
+    #[test]
     fn shift_tab_filters_the_tree_and_esc_brings_it_back() {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("src/sales")).unwrap();
@@ -1519,15 +1611,15 @@ mod tests {
         for c in "sales py".chars() {
             app.key(key(KeyCode::Char(c)));
         }
-        assert_eq!(names(&app), ["src", "sales", "input.py"]);
+        assert_eq!(names(&app), ["src/sales", "input.py"]);
         assert!(app.selected().unwrap().0.ends_with("input.py"), "on the first file");
         app.key(key(KeyCode::Tab));
         assert!(!app.filtering, "Tab goes down into the tree");
         app.key(key(KeyCode::Char('k')));
-        assert_eq!((app.tree_cursor, app.tree_filter.as_str()), (1, "sales py"), "letters move again");
+        assert_eq!((app.tree_cursor, app.tree_filter.as_str()), (0, "sales py"), "letters move again");
         app.key(key(KeyCode::Char('j')));
         app.key(key(KeyCode::Esc));
-        assert_eq!(names(&app), ["src", "sales", "input.py", "notes.md", "readme.md"]);
+        assert_eq!(names(&app), ["src/sales", "input.py", "notes.md", "readme.md"]);
         assert_eq!(app.tree.entries[app.tree_cursor].name, "input.py", "still on the file");
     }
 

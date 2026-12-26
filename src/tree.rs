@@ -33,7 +33,29 @@ pub struct Tree {
 
 /// The children of `dir`, folders first, each group by name. Respects
 /// .gitignore (and the ignore files of parent folders); `.git` never shows.
+/// A folder that holds nothing but one folder is one row with it: `a/b/c`.
 pub fn children(dir: &Path, depth: usize, hidden: bool) -> Vec<Entry> {
+    let mut out = list(dir, depth, hidden);
+    for e in out.iter_mut().filter(|e| e.dir) {
+        while let Some(only) = only_folder(&e.path, hidden) {
+            e.name = format!("{}/{}", e.name, only.name);
+            e.path = only.path;
+        }
+    }
+    out
+}
+
+/// The one folder that is all `dir` holds, if that is so.
+fn only_folder(dir: &Path, hidden: bool) -> Option<Entry> {
+    // Most folders hold more than one thing: see that cheaply first.
+    if std::fs::read_dir(dir).ok()?.take(2).count() != 1 {
+        return None;
+    }
+    let mut kids = list(dir, 0, hidden);
+    (kids.len() == 1 && kids[0].dir).then(|| kids.remove(0))
+}
+
+fn list(dir: &Path, depth: usize, hidden: bool) -> Vec<Entry> {
     let mut out: Vec<Entry> = WalkBuilder::new(dir)
         .max_depth(Some(1))
         .hidden(!hidden)
@@ -158,10 +180,13 @@ impl Tree {
             let found = self.entries[from..]
                 .iter()
                 .take_while(|e| e.depth >= depth)
-                .position(|e| e.depth == depth && e.path == prefix)?;
-            at = Some(from + found);
+                .position(|e| e.depth == depth && e.path == prefix);
+            // A folder inside a longer row (`a/b/c`) has no row of its own.
+            if let Some(found) = found {
+                at = Some(from + found);
+            }
         }
-        at
+        at.filter(|&i| self.entries[i].path == path)
     }
 
     /// Show or hide dotfiles, keeping open folders open.
@@ -282,6 +307,20 @@ mod tests {
         t.expand(0);
         t.expand(1);
         assert!(t.name_width() >= 4 + "main.py".len(), "deeper rows count with their indent");
+    }
+
+    #[test]
+    fn a_chain_of_single_folders_is_one_row() {
+        let d = fixture();
+        fs::create_dir_all(d.path().join("lib/core/util")).unwrap();
+        fs::write(d.path().join("lib/core/util/io.py"), "x").unwrap();
+        fs::write(d.path().join("lib/core/util/os.py"), "x").unwrap();
+        let mut t = Tree::new(d.path().to_path_buf(), false);
+        assert_eq!(names(&t)[0], "lib/core/util");
+        let i = t.reveal(&d.path().join("lib/core/util/os.py")).unwrap();
+        assert_eq!(names(&t)[..3], ["lib/core/util", "  io.py", "  os.py"]);
+        assert_eq!((i, t.parent(i)), (2, Some(0)));
+        assert_eq!(t.reveal(&d.path().join("lib/core")), None, "no row of its own");
     }
 
     #[test]

@@ -280,9 +280,10 @@ fn draw_picture(f: &mut Frame, app: &mut App, body: Rect, path: &std::path::Path
     f.render_widget(Paragraph::new(lines), body);
 }
 
-/// The whole file as a narrow box at the right while finding: a mark where
-/// the text is found, a solid one for the match the cursor is on, and a
-/// blue box around the part of the file on screen.
+/// The whole file as a narrow box at the right while finding: a speck
+/// where the text is found, yellow, and in the terminal's own text colour
+/// (white on dark, black on light) for the match the cursor is on; a blue
+/// box around the part of the file on screen.
 /// Returns where its rows are and how many lines each stands for, for a
 /// click on it.
 fn draw_map(
@@ -296,7 +297,7 @@ fn draw_map(
     if body.width < 30 || body.height < 4 {
         return None;
     }
-    let area = Rect { x: body.right() - 6, width: 6, ..body };
+    let area = Rect { x: body.right() - 5, width: 5, ..body };
     let block = Block::bordered().border_style(dim());
     let inner = block.inner(area);
     // One row of the box is this many lines; a short file is not stretched.
@@ -310,11 +311,11 @@ fn draw_map(
             let slice = row * per..(row + 1) * per;
             let has = |line: &usize| slice.contains(line);
             let mark = if has(&at) && found.contains(&at) {
-                Span::styled("██", yellow.add_modifier(Modifier::BOLD))
+                Span::styled("•", Style::default().add_modifier(Modifier::BOLD))
             } else if found.iter().any(has) {
-                Span::styled("━━", yellow)
+                Span::styled("•", yellow)
             } else {
-                Span::raw("  ")
+                Span::raw(" ")
             };
             // the sides of the box around what is on screen
             let (left, right) = match (on_screen(row), row > 0 && on_screen(row - 1), on_screen(row + 1)) {

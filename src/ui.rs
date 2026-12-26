@@ -5,7 +5,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, Clear, Paragraph};
 
 use crate::app::{App, Mode, Row, Side};
 use crate::highlight::overlay;
@@ -41,30 +41,20 @@ fn draw_panes(f: &mut Frame, app: &mut App) {
         return;
     }
     let share = |pct: u16| (main.width as u32 * pct as u32 / 100) as u16;
-    if app.mode == Mode::Search {
-        // The search has its own strip: its hits need the file beside them.
-        let [left, right] =
-            Layout::horizontal([Constraint::Length(share(app.sidebar_pct)), Constraint::Min(0)]).areas(main);
-        app.divider_x = Some(left.x + left.width.saturating_sub(1));
-        app.list_area = left;
-        app.preview_area = right;
-        let block = Block::new().borders(Borders::RIGHT).border_style(dim());
-        let inner = block.inner(left);
-        f.render_widget(block, left);
-        draw_search(f, app, inner);
-        draw_preview(f, app, right);
-        draw_status(f, app, status);
-        return;
-    }
-    // The tree floats over the file, which keeps the full width and does
-    // not move: on the right, where lines seldom reach, or where CSF_TREE
-    // says. At a side the box fits the tree's names, within limits, unless
-    // its width was set by hand; along the bottom it is as wide as the
-    // file. The row with the file's path, or the tabs, stays in sight.
+    // The tree, or the search, floats over the file, which keeps the full
+    // width and does not move: on the right, where lines seldom reach, or
+    // where CSF_TREE says. At a side the tree's box fits its names, within
+    // limits, unless its width was set by hand; along the bottom the box
+    // is as wide as the file. The row with the file's path, or the tabs,
+    // stays in sight.
     app.preview_area = main;
     draw_preview(f, app, main);
-    let width = if app.sidebar_fixed { share(app.sidebar_pct) } else { app.tree.name_width() as u16 + 3 };
-    let width = width.clamp(share(20), share(45)).min(main.width);
+    let width = if app.mode == Mode::Search || app.sidebar_fixed {
+        share(app.sidebar_pct)
+    } else {
+        (app.tree.name_width() as u16 + 3).clamp(share(20), share(45))
+    };
+    let width = width.min(main.width);
     let tall = Rect { y: main.y + 1, width, height: main.height.saturating_sub(1), ..main };
     let low = (main.height * 2 / 5).max(6).min(main.height.saturating_sub(1));
     let area = match app.tree_side {
@@ -82,8 +72,12 @@ fn draw_panes(f: &mut Frame, app: &mut App) {
     let inner = block.inner(area);
     f.render_widget(Clear, area);
     f.render_widget(block, area);
-    draw_tree(f, app, inner);
-    draw_long_name(f, app, inner, main);
+    if app.mode == Mode::Search {
+        draw_search(f, app, inner);
+    } else {
+        draw_tree(f, app, inner);
+        draw_long_name(f, app, inner, main);
+    }
     draw_status(f, app, status);
 }
 

@@ -124,8 +124,8 @@ With the pane hidden, the arrows scroll the file (browse) or walk the hits
 csf has no theme of its own: code is coloured with the terminal's 16
 colours (blue keywords, green strings, grey comments, cyan functions), so
 it looks like your terminal and follows it from day to night.
-`CSF_TREE=left`, `right` or `bottom` says where the tree's box floats over
-the file; it is on the right unless told otherwise.
+`CSF_TREE=left`, `right` or `bottom` says where the box of the tree, and of
+the search, floats over the file; it is on the right unless told otherwise.
 
 `CSF_THEME=light` or `dark` only decides the shade of the highlighted line
 when the desktop cannot be asked.

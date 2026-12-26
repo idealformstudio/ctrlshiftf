@@ -61,8 +61,8 @@ enum Pending {
     Overwrite,
 }
 
-/// Where the tree's box floats over the file: `CSF_TREE=right`, `left` or
-/// `bottom`. Right unless told otherwise: lines of code seldom reach there.
+/// Where the box of the tree, and of the search, floats over the file:
+/// `CSF_TREE=right`, `left` or `bottom`. Right unless told otherwise: lines of code seldom reach there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
     Right,
@@ -405,10 +405,14 @@ impl App {
     /// The keyboard leaves the file: its line is kept for Ctrl+O, and the
     /// left pane is back.
     fn out_of_file(&mut self) {
+        self.keep_line();
+        self.sidebar |= std::mem::take(&mut self.hid_for_file);
+    }
+
+    fn keep_line(&mut self) {
         if let (Some((_, line)), Some(at)) = (self.trail[0].as_mut(), self.line_cursor) {
             *line = at;
         }
-        self.sidebar |= std::mem::take(&mut self.hid_for_file);
     }
 
     /// Ctrl+O: back to the file the keyboard was in last; pressed in that
@@ -661,7 +665,8 @@ impl App {
             tab.scroll = self.preview_scroll;
             tab.line = self.line_cursor;
         }
-        self.out_of_file();
+        // From tab to tab the box stays as it is, there or not.
+        self.keep_line();
         self.editing = false;
         self.active = to;
         self.line_cursor = None;
@@ -673,7 +678,7 @@ impl App {
             (self.typing, self.filtering) = (false, false);
             self.preview_key = Some((tab.path.clone(), None));
             let path = tab.path.clone();
-            self.into_file(&path);
+            self.visit(&path);
         }
     }
 
@@ -1127,7 +1132,8 @@ impl App {
             KeyCode::Enter => {
                 if let Some(path) = self.tree.entries.get(self.tree_cursor).filter(|e| !e.dir).map(|e| e.path.clone()) {
                     self.filtering = false;
-                    self.open_tab(path);
+                    self.open_tab(path.clone());
+                    self.into_file(&path); // picked: the box is done
                 }
             }
             KeyCode::Char('u') if ctrl => self.narrow_tree(String::clear),
@@ -1183,9 +1189,9 @@ impl App {
             MouseEventKind::Drag(MouseButton::Left) if self.dragging => {
                 let w = self.main_area.width.max(1) as u32;
                 // the edge dragged is the right one, but the left one of
-                // a tree on the right
-                let x = match (self.mode, self.tree_side) {
-                    (Mode::Browse, Side::Right) => self.main_area.right().saturating_sub(m.column) as u32,
+                // a box on the right
+                let x = match self.tree_side {
+                    Side::Right => self.main_area.right().saturating_sub(m.column) as u32,
                     _ => m.column.saturating_sub(self.main_area.x) as u32 + 1,
                 };
                 self.sidebar_fixed = true;

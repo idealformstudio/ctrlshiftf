@@ -25,7 +25,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
-    Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    BeginSynchronizedUpdate, Clear, ClearType, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
     supports_keyboard_enhancement,
 };
 
@@ -106,21 +106,32 @@ fn with_terminal_released<T>(terminal: &mut Term, enhanced: bool, f: impl FnOnce
 fn run(terminal: &mut Term, app: &mut app::App, enhanced: bool) -> Result<()> {
     loop {
         app.poll();
+        // One frame at a time on the glass, where the terminal can.
+        execute!(stdout(), BeginSynchronizedUpdate)?;
         terminal.draw(|f| ui::draw(f, app))?;
+        execute!(stdout(), EndSynchronizedUpdate)?;
         // Poll often while results stream in, rarely when idle.
         let wait = Duration::from_millis(if app.searching { 30 } else { 500 });
         if !event::poll(wait)? {
             continue;
         }
-        let action = match event::read()? {
-            Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),
-            Event::Mouse(m) => app.mouse(m),
-            Event::Paste(text) => {
-                app.paste(&text);
-                app::Action::None
+        // A turn of the wheel or a held key is many events at once: take
+        // all that are waiting, then draw once.
+        let mut action = app::Action::None;
+        while matches!(action, app::Action::None) {
+            action = match event::read()? {
+                Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),
+                Event::Mouse(m) => app.mouse(m),
+                Event::Paste(text) => {
+                    app.paste(&text);
+                    app::Action::None
+                }
+                _ => app::Action::None,
+            };
+            if !event::poll(Duration::ZERO)? {
+                break;
             }
-            _ => app::Action::None,
-        };
+        }
         match action {
             app::Action::None => {}
             app::Action::Quit => return Ok(()),

@@ -29,36 +29,38 @@ const NONE: KeyModifiers = KeyModifiers::NONE;
 const ALT: KeyModifiers = KeyModifiers::ALT;
 const CTRL: KeyModifiers = KeyModifiers::CONTROL;
 
+/// Grouped by topic, the topic in front of the name as VS Code writes it;
+/// within a topic, what is used most comes first.
 const COMMANDS: &[Command] = &[
-    cmd("Rename", "r", KeyCode::Char('r'), NONE, Scope::Tree),
-    cmd("Delete", "Del", KeyCode::Delete, NONE, Scope::Tree),
-    cmd("Keep as a tab", "t", KeyCode::Char('t'), NONE, Scope::Tree),
-    cmd("Changed files only, or all", "c", KeyCode::Char('c'), NONE, Scope::Tree),
-    cmd("Hidden files, show or not", ".", KeyCode::Char('.'), NONE, Scope::Tree),
-    cmd("Into the file, the box stays", "Tab", KeyCode::Tab, NONE, Scope::Tree),
-    cmd("Open in the editor program", "m", KeyCode::Char('m'), NONE, Scope::Tree),
-    cmd("Filter the tree by name", "/", KeyCode::Char('/'), NONE, Scope::Tree),
-    cmd("Blame: who changed each line", "B", KeyCode::Char('B'), NONE, Scope::File),
-    cmd("Find in this file", "/", KeyCode::Char('/'), NONE, Scope::File),
-    cmd("Type in this file", "Enter", KeyCode::Enter, NONE, Scope::File),
-    cmd("Keep as a tab", "t", KeyCode::Char('t'), NONE, Scope::File),
-    cmd("Open in the editor program", "m", KeyCode::Char('m'), NONE, Scope::File),
-    cmd("Top of the file", "g", KeyCode::Char('g'), NONE, Scope::File),
-    cmd("Bottom of the file", "G", KeyCode::Char('G'), NONE, Scope::File),
-    cmd("Back to the tree", "Esc", KeyCode::Esc, NONE, Scope::File),
-    cmd("New file", "Ctrl+N", KeyCode::Char('n'), ALT, Scope::Any),
-    cmd("Go to file", "Ctrl+P", KeyCode::Char('p'), CTRL.union(ALT), Scope::Any),
-    cmd("Search in all files", "Ctrl+Shift+F", KeyCode::Char('f'), ALT, Scope::Any),
-    cmd("Tree", "Ctrl+Shift+E", KeyCode::Char('e'), ALT, Scope::Any),
-    cmd("Hide or show the box", "Ctrl+Shift+B", KeyCode::Char('b'), ALT, Scope::Any),
-    cmd("Other file: the one before", "Ctrl+O", KeyCode::Char('o'), ALT, Scope::Any),
-    cmd("Next tab", "]", KeyCode::PageDown, CTRL, Scope::Any),
-    cmd("Previous tab", "[", KeyCode::PageUp, CTRL, Scope::Any),
-    cmd("Close the tab", "Ctrl+W", KeyCode::Char('w'), CTRL, Scope::Any),
-    cmd("Save", "Ctrl+S", KeyCode::Char('s'), CTRL, Scope::Any),
-    cmd("Git graph: ggd", "Ctrl+Shift+G", KeyCode::Char('g'), ALT, Scope::Any),
-    cmd("Shell in this folder", "Ctrl+Shift+T", KeyCode::Char('t'), ALT, Scope::Any),
-    cmd("Quit", "Ctrl+Q", KeyCode::Char('q'), CTRL, Scope::Any),
+    cmd("File: New file", "Ctrl+N", KeyCode::Char('n'), ALT, Scope::Any),
+    cmd("File: Rename", "r", KeyCode::Char('r'), NONE, Scope::Tree),
+    cmd("File: Delete", "Del", KeyCode::Delete, NONE, Scope::Tree),
+    cmd("File: Save", "Ctrl+S", KeyCode::Char('s'), CTRL, Scope::Any),
+    cmd("File: Type in this file", "Enter", KeyCode::Enter, NONE, Scope::File),
+    cmd("File: Open in the editor program", "m", KeyCode::Char('m'), NONE, Scope::Tree),
+    cmd("File: Open in the editor program", "m", KeyCode::Char('m'), NONE, Scope::File),
+    cmd("Go: To a file by name", "Ctrl+P", KeyCode::Char('p'), CTRL.union(ALT), Scope::Any),
+    cmd("Go: Search in all files", "Ctrl+Shift+F", KeyCode::Char('f'), ALT, Scope::Any),
+    cmd("Go: Find in this file", "/", KeyCode::Char('/'), NONE, Scope::File),
+    cmd("Go: Filter the tree by name", "/", KeyCode::Char('/'), NONE, Scope::Tree),
+    cmd("Go: Other file, the one before", "Ctrl+O", KeyCode::Char('o'), ALT, Scope::Any),
+    cmd("Go: Top of the file", "g", KeyCode::Char('g'), NONE, Scope::File),
+    cmd("Go: Bottom of the file", "G", KeyCode::Char('G'), NONE, Scope::File),
+    cmd("Go: Back to the tree", "Esc", KeyCode::Esc, NONE, Scope::File),
+    cmd("Tabs: Keep as a tab", "t", KeyCode::Char('t'), NONE, Scope::Tree),
+    cmd("Tabs: Keep as a tab", "t", KeyCode::Char('t'), NONE, Scope::File),
+    cmd("Tabs: Next", "]", KeyCode::PageDown, CTRL, Scope::Any),
+    cmd("Tabs: Previous", "[", KeyCode::PageUp, CTRL, Scope::Any),
+    cmd("Tabs: Close", "Ctrl+W", KeyCode::Char('w'), CTRL, Scope::Any),
+    cmd("View: Tree", "Ctrl+Shift+E", KeyCode::Char('e'), ALT, Scope::Any),
+    cmd("View: Hide or show the box", "Ctrl+Shift+B", KeyCode::Char('b'), ALT, Scope::Any),
+    cmd("View: File with the box open", "Tab", KeyCode::Tab, NONE, Scope::Tree),
+    cmd("View: Blame, who changed each line", "B", KeyCode::Char('B'), NONE, Scope::File),
+    cmd("View: Changed files only, or all", "c", KeyCode::Char('c'), NONE, Scope::Tree),
+    cmd("View: Hidden files, show or not", ".", KeyCode::Char('.'), NONE, Scope::Tree),
+    cmd("Tools: Git graph, ggd", "Ctrl+Shift+G", KeyCode::Char('g'), ALT, Scope::Any),
+    cmd("Tools: Shell in this folder", "Ctrl+Shift+T", KeyCode::Char('t'), ALT, Scope::Any),
+    cmd("Tools: Quit", "Ctrl+Q", KeyCode::Char('q'), CTRL, Scope::Any),
 ];
 
 pub struct Palette {
@@ -114,14 +116,14 @@ mod tests {
     #[test]
     fn words_narrow_the_list_and_scope_decides_what_is_in_it() {
         let mut tree = Palette::new(Scope::Tree);
-        assert!(tree.shown().iter().any(|c| c.name == "Delete"));
-        assert!(!tree.shown().iter().any(|c| c.name.starts_with("Blame")));
+        assert!(tree.shown().iter().any(|c| c.name == "File: Delete"));
+        assert!(!tree.shown().iter().any(|c| c.name.starts_with("View: Blame")));
         for c in "del".chars() {
             tree.key(KeyEvent::new(KeyCode::Char(c), NONE));
         }
-        assert_eq!(tree.shown().iter().map(|c| c.name).collect::<Vec<_>>(), ["Delete"]);
+        assert_eq!(tree.shown().iter().map(|c| c.name).collect::<Vec<_>>(), ["File: Delete"]);
         assert_eq!(tree.key(KeyEvent::new(KeyCode::Enter, NONE)).map(|k| k.code), Some(KeyCode::Delete));
         let file = Palette::new(Scope::File);
-        assert!(file.shown().iter().any(|c| c.name.starts_with("Blame")));
+        assert!(file.shown().iter().any(|c| c.name.starts_with("View: Blame")));
     }
 }

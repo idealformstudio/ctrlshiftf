@@ -153,8 +153,11 @@ fn draw_palette(f: &mut Frame, app: &App) {
         .take(h)
         .map(|(i, c)| {
             let gap = room.saturating_sub(c.name.chars().count() + c.key.chars().count() + 2);
+            // the topic dim, the command plain, its key at the end
+            let (topic, name) = c.name.split_once(": ").unwrap_or(("", c.name));
             let line = Line::from(vec![
-                Span::raw(format!(" {}{}", c.name, " ".repeat(gap))),
+                Span::styled(format!(" {topic}: "), dim()),
+                Span::raw(format!("{name}{}", " ".repeat(gap))),
                 Span::styled(format!("{} ", c.key), dim()),
             ]);
             if i == palette.cursor { line.style(selected()) } else { line }

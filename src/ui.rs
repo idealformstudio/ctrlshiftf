@@ -34,6 +34,7 @@ fn draw_panes(f: &mut Frame, app: &mut App) {
     let [main, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
     app.main_area = main;
     app.blame_note = None;
+    app.map = None;
     if !app.sidebar {
         app.divider_x = None;
         app.list_area = Rect::default();
@@ -258,12 +259,38 @@ fn draw_palette(f: &mut Frame, app: &App) {
     f.render_widget(Paragraph::new(lines), list);
 }
 
+/// A picture, as large as fits, with its size in pixels above it.
+fn draw_picture(f: &mut Frame, app: &mut App, body: Rect, path: &std::path::Path) {
+    let room = (body.width.saturating_sub(1), body.height.saturating_sub(1));
+    if app.picture.as_ref().is_none_or(|(p, r, _)| p != path || *r != room) {
+        app.picture = Some((path.to_path_buf(), room, crate::picture::draw(path, room.0, room.1)));
+    }
+    let lines = match &app.picture.as_ref().expect("set above").2 {
+        Ok(((w, h), picture)) => {
+            let mut lines = vec![Line::styled(format!("{w} × {h} pixels"), dim())];
+            lines.extend(picture.iter().cloned());
+            lines
+        }
+        Err(why) => vec![Line::styled(why.clone(), dim())],
+    };
+    f.render_widget(Paragraph::new(lines), body);
+}
+
 /// The whole file as a narrow box at the right while finding: a mark where
 /// the text is found, a solid one for the match the cursor is on, and a
 /// blue box around the part of the file on screen.
-fn draw_map(f: &mut Frame, body: Rect, len: usize, shown: std::ops::Range<usize>, found: &[usize], at: usize) {
+/// Returns where its rows are and how many lines each stands for, for a
+/// click on it.
+fn draw_map(
+    f: &mut Frame,
+    body: Rect,
+    len: usize,
+    shown: std::ops::Range<usize>,
+    found: &[usize],
+    at: usize,
+) -> Option<(Rect, usize)> {
     if body.width < 30 || body.height < 4 {
-        return;
+        return None;
     }
     let area = Rect { x: body.right() - 6, width: 6, ..body };
     let block = Block::bordered().border_style(dim());
@@ -299,6 +326,7 @@ fn draw_map(f: &mut Frame, body: Rect, len: usize, shown: std::ops::Range<usize>
     f.render_widget(Clear, area);
     f.render_widget(block, area);
     f.render_widget(Paragraph::new(lines), inner);
+    Some((inner, per))
 }
 
 /// First row to draw so that `cursor` stays on screen.
@@ -592,6 +620,10 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
 
+    if crate::picture::is_picture(&path) {
+        return draw_picture(f, app, body, &path);
+    }
+
     let h = body.height as usize;
     // Marked in the text: what Ctrl+F looks for, else the search's hits.
     let finding = app.find.active;
@@ -684,10 +716,15 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
     f.render_widget(Paragraph::new(lines), body);
+    // The map and the blame sit at the right edge, or beside the tree's
+    // box when that is open there.
+    let beside = app.sidebar && app.tree_side == Side::Right && app.list_area.width > 0;
+    let edge = if beside { app.list_area.x.clamp(body.x, body.right()) } else { body.right() };
+    let free = Rect { width: edge - body.x, ..body };
     if !found.is_empty() {
-        draw_map(f, body, len, scroll..scroll + h, &found, app.find.at.0);
+        app.map = draw_map(f, free, len, scroll..scroll + h, &found, app.find.at.0);
     } else if app.blame_on && typing.is_none() && app.line_cursor.is_some() {
-        draw_blame(f, app, body, &path, scroll, picked);
+        draw_blame(f, app, free, &path, scroll, picked);
     }
     if let Some(((row, col), _, hscroll)) = typing {
         if (scroll..scroll + h).contains(&row) {

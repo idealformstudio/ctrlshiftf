@@ -41,7 +41,8 @@ the keyboard is on, a name in the tree, text in a file.
 
 **Reading.** In a file the keys are those of less: Space and `w` a page
 down and up, `d` and `u` half a page, `g` and `G` the ends. Ctrl+F or `/`
-finds in the file, with a map at the right edge of where it is found. `B`
+finds in the file, with a map at the right edge of where it is found;
+a click on the map goes there. `B`
 shows git blame beside the file. Ctrl+O goes back to the file you were in
 before, and again to return.
 
@@ -50,6 +51,9 @@ with its columns in line, and Markdown is drawn: headings, lists, code,
 bold and links. One line of the file is still one row, so the cursor and
 find work as ever; `v` shows the plain text and back, and typing is always
 in the plain text.
+A picture (PNG, JPEG, GIF, WebP, BMP) is drawn in colour, two
+pixels to a character cell: coarse, but it needs no graphics protocol, so
+it works in any terminal and through tmux.
 
 **Changes.** In a git repository the tree shows what has changed as it
 happens: a modified file is yellow with an `M`, a new one green with an

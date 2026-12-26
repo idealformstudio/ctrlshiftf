@@ -20,5 +20,7 @@ The first release.
   program are read again.
 - **Files**: Ctrl+N a new file, named in its tab; `r` rename, Delete.
 - **Commands**: Ctrl+Shift+P, F1 or `?` lists them by name with their keys.
+- **Tables, Markdown, pictures**: a CSV reads as a table, Markdown is
+  drawn, and pictures show in colour, in any terminal.
 - Colours from the terminal's own palette; syntax colouring for the
   languages bat knows, and SQL inside strings that open with `--sql`.

@@ -107,6 +107,10 @@ pub struct App {
     pub splash: bool,
     /// `v`: show a CSV or Markdown file as its plain text, not drawn.
     pub plain: bool,
+    /// The picture on screen, drawn once for the room it has.
+    /// The find map on screen: its rows, and the lines each stands for.
+    pub map: Option<(Rect, usize)>,
+    pub picture: Option<(PathBuf, (u16, u16), Result<((u32, u32), Vec<ratatui::text::Line<'static>>), String>)>,
     /// `B`: who changed each line last, beside the file while reading it;
     /// kept for the file it was asked for.
     pub blame_on: bool,
@@ -210,6 +214,8 @@ impl App {
             palette: None,
             splash: true,
             plain: false,
+            picture: None,
+            map: None,
             blame_on: false,
             blame_note: None,
             blame: None,
@@ -1513,6 +1519,13 @@ impl App {
                 self.sidebar_pct = ((x * 100 / w) as u16).clamp(15, 70);
             }
             MouseEventKind::Up(MouseButton::Left) if self.dragging => self.dragging = false,
+            // A click on the find map goes to that part of the file: to
+            // what is found there, or the next below it.
+            MouseEventKind::Down(MouseButton::Left) if self.map.is_some_and(|(rows, _)| rows.contains(at)) => {
+                let (rows, per) = self.map.expect("checked");
+                self.find.at = ((m.row - rows.y) as usize * per, 0);
+                self.find_go(0);
+            }
             MouseEventKind::Down(MouseButton::Left) if m.row == self.tab_row && !self.tabs.is_empty() => {
                 if let Some(i) = self.tab_spots.iter().position(|spot| spot.contains(&m.column)) {
                     self.switch_tab(Some(i));

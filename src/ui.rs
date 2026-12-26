@@ -32,6 +32,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 fn draw_panes(f: &mut Frame, app: &mut App) {
     let [main, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
     app.main_area = main;
+    app.blame_note = None;
     if !app.sidebar {
         app.divider_x = None;
         app.list_area = Rect::default();
@@ -79,6 +80,40 @@ fn draw_panes(f: &mut Frame, app: &mut App) {
         draw_long_name(f, app, inner, main);
     }
     draw_status(f, app, status);
+}
+
+/// Who changed each line last, in a box over the right of the file, row
+/// for row with it; a commit is named on its first line only. The bottom
+/// line of the screen tells the picked line's commit in full.
+fn draw_blame(f: &mut Frame, app: &mut App, body: Rect, path: &std::path::Path, scroll: usize, picked: Option<usize>) {
+    let width = 26.min(body.width / 2);
+    let area = Rect { x: body.right() - width, width, ..body };
+    let block = Block::bordered().border_style(Style::default().fg(Color::Blue)).title(" blame ");
+    let inner = block.inner(area);
+    f.render_widget(Clear, area);
+    f.render_widget(block, area);
+    let Some(blame) = app.blame_of(path) else {
+        f.render_widget(Paragraph::new(Line::styled("not in git", dim())), inner);
+        return;
+    };
+    // the box's border takes the first row of the file: start one down
+    let lines: Vec<Line> = (scroll + 1..scroll + 1 + inner.height as usize)
+        .map(|i| {
+            let Some(line) = blame.get(i) else { return Line::raw("") };
+            let first = i == scroll + 1 || blame.get(i - 1).is_none_or(|above| above.commit != line.commit);
+            let text = match (first, line.commit.is_empty()) {
+                (false, _) => "│".to_string(),
+                (true, true) => "not committed".to_string(),
+                (true, false) => format!("{} {:<4} {}", line.commit, line.age(), line.author),
+            };
+            if picked == Some(i) { Line::styled(text, Style::default().add_modifier(Modifier::BOLD)) } else { Line::styled(text, dim()) }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), inner);
+    if let Some(line) = picked.and_then(|i| blame.get(i)).filter(|l| !l.commit.is_empty()) {
+        let ago = if line.age() == "today" { line.age() } else { format!("{} ago", line.age()) };
+        app.blame_note = Some(format!("{} {}, {ago}: {}", line.commit, line.author, line.summary));
+    }
 }
 
 /// The whole file as a narrow box at the right while finding: a mark where
@@ -469,6 +504,8 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(lines), body);
     if !found.is_empty() {
         draw_map(f, body, len, scroll..scroll + h, &found, app.find.at.0);
+    } else if app.blame_on && typing.is_none() && app.line_cursor.is_some() {
+        draw_blame(f, app, body, &path, scroll, picked);
     }
     if let Some(((row, col), _, hscroll)) = typing {
         if (scroll..scroll + h).contains(&row) {
@@ -517,6 +554,8 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         Line::styled(m.clone(), Style::default().fg(Color::Red))
     } else if let Some(n) = &app.notice {
         Line::styled(n.clone(), Style::default().fg(Color::Green))
+    } else if let Some(note) = &app.blame_note {
+        Line::from(vec![Span::raw(note.clone()), Span::styled("   B blame off", dim())])
     } else if app.find.active {
         let blue = Style::default().fg(Color::Blue);
         let count = match app.find.count {
@@ -534,9 +573,9 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         let hints = if app.editing {
             "typing  Ctrl+S save  Ctrl+F find  Ctrl+O other file  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+W close"
         } else if app.line_cursor.is_some() && app.active.is_some() {
-            "↑↓ move in the file  Space w page  d u half  g G ends  / Ctrl+F find  Ctrl+O other file  Enter type here  m micro  Esc q back to the tree  Ctrl+←/→ or Alt+1… tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
+            "↑↓ move in the file  Space w page  d u half  g G ends  / Ctrl+F find  B blame  Ctrl+O other file  Enter type here  m micro  Esc q back to the tree  Ctrl+←/→ or Alt+1… tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
-            "↑↓ pick line  Space w page  d u half  g G ends  / Ctrl+F find  Ctrl+O other file  Enter type here  m micro  Esc q back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
+            "↑↓ pick line  Space w page  d u half  g G ends  / Ctrl+F find  B blame  Ctrl+O other file  Enter type here  m micro  Esc q back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {
             "Enter type in the file  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P go to file"
         } else {

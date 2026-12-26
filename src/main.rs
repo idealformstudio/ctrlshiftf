@@ -1,4 +1,5 @@
 mod app;
+mod blame;
 mod changes;
 mod clipboard;
 mod edit;

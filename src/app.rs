@@ -100,6 +100,12 @@ pub struct App {
     pub editing: bool,
     pending: Option<Pending>,
     pub prompt: Option<(Ask, String)>,
+    /// `B`: who changed each line last, beside the file while reading it;
+    /// kept for the file it was asked for.
+    pub blame_on: bool,
+    /// The picked line's commit, for the bottom line; set as it is drawn.
+    pub blame_note: Option<String>,
+    blame: Option<(PathBuf, Option<Vec<crate::blame::Line>>)>,
     /// The left pane (tree or search); Ctrl+B hides it for a full-width file.
     pub sidebar: bool,
     /// It stepped aside for the file the keyboard is in, which has the
@@ -191,6 +197,9 @@ impl App {
             editing: false,
             pending: None,
             prompt: None,
+            blame_on: false,
+            blame_note: None,
+            blame: None,
             notice: None,
             text_x: 0,
             sidebar: true,
@@ -279,6 +288,7 @@ impl App {
             .map(Path::to_path_buf)
             .collect();
         self.forget_files();
+        self.blame = None;
         if self.changed_only {
             self.show_changes();
         } else if self.tree_filter.is_empty() {
@@ -622,6 +632,14 @@ impl App {
         } else if self.in_field() {
             self.narrow_tree(|t| t.push_str(text.trim()));
         }
+    }
+
+    /// git blame for the file on screen, asked once per file.
+    pub fn blame_of(&mut self, path: &Path) -> Option<&[crate::blame::Line]> {
+        if self.blame.as_ref().is_none_or(|(p, _)| p != path) {
+            self.blame = Some((path.to_path_buf(), crate::blame::of(path)));
+        }
+        self.blame.as_ref()?.1.as_deref()
     }
 
     /// The keyboard is on a row of the tree.
@@ -1011,6 +1029,10 @@ impl App {
             KeyCode::Char('b' | 'w') if browse => self.move_line(-page),
             KeyCode::Char(' ' | 'f') if browse => self.move_line(page),
             KeyCode::Char('/') if browse => self.start_find(),
+            KeyCode::Char('B') if browse => {
+                self.blame_on = !self.blame_on;
+                self.blame = None; // asked again: the file may have changed
+            }
             KeyCode::Char('g' | '<') if browse => self.move_line(-(isize::MAX / 2)),
             KeyCode::Char('G' | '>') if browse => self.move_line(isize::MAX / 2),
             KeyCode::PageUp => self.move_line(-page),

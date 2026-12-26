@@ -80,6 +80,7 @@ match is highlighted. Files csf could not write back exactly as they were
 | Alt+↓ / Alt+↑ | | next / previous file |
 | Enter | into the file; again: type in it | into the file at the hit; again: type there |
 | in a file: Space f / b w, d / u, g / G, j e / k y | as in less: a page down / up, half a page, top / bottom, a line | same |
+| B in a file | git blame beside the file: commit, age and author for each line | same |
 | Esc (q) in a file | back to the tree | back to the results |
 | m | the file in the editor program | same, at the hit |
 | Ctrl+Shift+F (Alt+F, /) | search pane | search pane |

@@ -130,7 +130,10 @@ fn draw_palette(f: &mut Frame, app: &App) {
     }
     let area = Rect { x: screen.x + (screen.width - width) / 2, y: screen.y, width, height };
     let blue = Style::default().fg(Color::Blue);
-    let block = Block::bordered().border_style(blue).title(" commands ");
+    let block = Block::bordered()
+        .border_style(blue)
+        .title(" commands ")
+        .title_bottom(Line::styled(" ↑↓ or Tab choose  Enter run  Esc close ", dim()));
     let inner = block.inner(area);
     f.render_widget(Clear, area);
     f.render_widget(block, area);

@@ -92,8 +92,12 @@ impl Palette {
     pub fn key(&mut self, k: KeyEvent) -> Option<KeyEvent> {
         let last = self.shown().len().saturating_sub(1);
         match k.code {
-            KeyCode::Up => self.cursor = self.cursor.saturating_sub(1),
-            KeyCode::Down => self.cursor = (self.cursor + 1).min(last),
+            // Letters are typed here, so moving is ↑ ↓, Tab and Shift+Tab,
+            // or Ctrl with j k / n p.
+            KeyCode::Up | KeyCode::BackTab => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Down | KeyCode::Tab => self.cursor = (self.cursor + 1).min(last),
+            KeyCode::Char('k' | 'p') if k.modifiers == CTRL => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Char('j' | 'n') if k.modifiers == CTRL => self.cursor = (self.cursor + 1).min(last),
             KeyCode::Backspace => {
                 self.text.pop();
                 self.cursor = 0;
@@ -123,6 +127,11 @@ mod tests {
         }
         assert_eq!(tree.shown().iter().map(|c| c.name).collect::<Vec<_>>(), ["File: Delete"]);
         assert_eq!(tree.key(KeyEvent::new(KeyCode::Enter, NONE)).map(|k| k.code), Some(KeyCode::Delete));
+        let mut all = Palette::new(Scope::Tree);
+        all.key(KeyEvent::new(KeyCode::Tab, NONE));
+        all.key(KeyEvent::new(KeyCode::Char('j'), CTRL));
+        all.key(KeyEvent::new(KeyCode::BackTab, NONE));
+        assert_eq!((all.cursor, all.text.as_str()), (1, ""), "Tab and Ctrl+J move, nothing is typed");
         let file = Palette::new(Scope::File);
         assert!(file.shown().iter().any(|c| c.name.starts_with("View: Blame")));
     }

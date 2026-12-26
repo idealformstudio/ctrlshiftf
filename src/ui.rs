@@ -259,28 +259,32 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
 /// The preview first (italic: it follows the tree and the search), then the
 /// kept files in the order Alt+1, Alt+2… reach them, then the keys for all of it.
 fn draw_tabs(f: &mut Frame, app: &App, area: Rect, shown: &str) {
-    let name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    // The tab on screen carries the file's path; the rest, names.
-    let label = |on: bool, short: String| if on { shown.to_string() } else { short };
-    let style = |on: bool| if on { selected().add_modifier(Modifier::BOLD) } else { Style::default() };
-    // While browsing, the browsed file leads the bar in italics; inside a
-    // tab only the kept files show.
+    // The tabs keep their places and their widths, whichever is on screen:
+    // a number (Alt+1…) and the file's name. The path of the file on
+    // screen is at the other end of the row, in italics while it is only
+    // browsed and not a tab.
     let mut spans = vec![];
-    if app.active.is_none() {
-        let preview = label(true, app.browsed().map(|(p, _)| name(&p)).unwrap_or_default());
-        spans.push(Span::styled(format!(" {preview} "), style(true).add_modifier(Modifier::ITALIC)));
-    }
     for (i, tab) in app.tabs.iter().enumerate() {
-        if !spans.is_empty() {
+        if i > 0 {
             spans.push(Span::styled("│", dim()));
         }
+        let name = tab.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // a dot for text not saved yet
         let unsaved = if tab.dirty() { "● " } else { "" };
-        let on = app.active == Some(i);
-        spans.push(Span::styled(format!(" {unsaved}{} ", label(on, name(&tab.path))), style(on)));
+        let style =
+            if app.active == Some(i) { selected().add_modifier(Modifier::BOLD) } else { Style::default() };
+        spans.push(Span::styled(format!(" {} {unsaved}{name} ", i + 1), style));
     }
-    spans.push(Span::styled("   Ctrl+←/→ switch  Alt+1, Alt+2… go  Ctrl+W close", dim()));
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    let tabs = Line::from(spans);
+    let [left, right] =
+        Layout::horizontal([Constraint::Length(tabs.width() as u16 + 2), Constraint::Min(0)]).areas(area);
+    f.render_widget(Paragraph::new(tabs), left);
+    let path = if app.active.is_some() {
+        Span::styled(shown.to_string(), Style::default().add_modifier(Modifier::BOLD))
+    } else {
+        Span::styled(format!("browsing {shown}"), Style::default().add_modifier(Modifier::ITALIC))
+    };
+    f.render_widget(Paragraph::new(Line::from(path)).right_aligned(), right);
 }
 
 fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
@@ -450,7 +454,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         let hints = if app.editing {
             "typing  Ctrl+S save  Ctrl+F find  Ctrl+O other file  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+W close"
         } else if app.line_cursor.is_some() && app.active.is_some() {
-            "↑↓ move in the file  Space w page  d u half  g G ends  / Ctrl+F find  Ctrl+O other file  Enter type here  m micro  Esc q back to the tree  Ctrl+←/→ explorer and tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
+            "↑↓ move in the file  Space w page  d u half  g G ends  / Ctrl+F find  Ctrl+O other file  Enter type here  m micro  Esc q back to the tree  Ctrl+←/→ or Alt+1… tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
             "↑↓ pick line  Space w page  d u half  g G ends  / Ctrl+F find  Ctrl+O other file  Enter type here  m micro  Esc q back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {

@@ -17,7 +17,7 @@ csf -s orders    # straight into a search
 **Browse.** The folder as a tree on the left, folders first, .gitignore
 respected. The selected file on the right, coloured.
 
-**Search.** Ctrl+F (or Ctrl+Shift+F, see below) turns the left pane into a
+**Search.** Ctrl+Shift+F (or Alt+F, see below) turns the left pane into a
 search box. Results come in as you type, grouped by file, every match
 highlighted in the list and in the preview. Esc goes back to the tree with
 that file selected.
@@ -65,7 +65,8 @@ match is highlighted. Files csf could not write back exactly as they were
 | Alt+↓ / Alt+↑ | | next / previous file |
 | Enter | type in the file | type in the file at the hit |
 | m | the file in the editor program | same, at the hit |
-| Ctrl+Shift+F (Ctrl+F, /) | search pane | search pane |
+| Ctrl+Shift+F (Alt+F, /) | search pane | search pane |
+| Ctrl+F | find in the file on screen; again: the search pane, with that text | same |
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
 | Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
 | t | keep the file as a tab | same, in the results |
@@ -99,13 +100,14 @@ makes it exact, like ripgrep.
 
 Terminals send Ctrl+Shift+letter the same as Ctrl+letter (the old control
 codes have no room for Shift), and tmux keeps Ctrl+B for itself. So csf
-also takes Ctrl+F, Alt+E, Alt+B, Alt+G and Alt+P, and the terminal can send those for the
-Ctrl+Shift keys. In Alacritty:
+also takes Alt+F, Alt+E, Alt+B, Alt+G and Alt+P, and the terminal can send those for the
+Ctrl+Shift keys. Without that, Ctrl+Shift+F arrives as Ctrl+F, which finds
+in the file on screen: press it twice for the search pane. In Alacritty:
 
 ```toml
 [keyboard]
 bindings = [
-  { key = "F", mods = "Control|Shift", chars = "\u0006" },   # Ctrl+F
+  { key = "F", mods = "Control|Shift", chars = "\u001bf" },  # Alt+F
   { key = "E", mods = "Control|Shift", chars = "\u001be" },  # Alt+E
   { key = "B", mods = "Control|Shift", chars = "\u001bb" },  # Alt+B
   { key = "G", mods = "Control|Shift", chars = "\u001bg" },  # Alt+G

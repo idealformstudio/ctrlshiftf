@@ -9,6 +9,7 @@ use ratatui::layout::{Position, Rect};
 use crate::edit::{Editor, Saved};
 use crate::editor::Target;
 use crate::highlight::{Colours, Doc};
+use crate::find::Find;
 use crate::picker::Picker;
 use crate::search::{FileHits, Msg, Query, Searcher};
 use crate::tree::Tree;
@@ -75,12 +76,22 @@ pub struct App {
     pending: Option<Pending>,
     /// The left pane (tree or search); Ctrl+B hides it for a full-width file.
     pub sidebar: bool,
-    /// Its width in percent; Alt+Left/Right or dragging the divider.
+    /// Enter hid it, to type across the full width; it is back after typing.
+    hid_for_typing: bool,
+    /// Its width in percent, for the search and once set by hand
+    /// (Alt+Left/Right or dragging the divider); the tree fits its names.
     pub sidebar_pct: u16,
+    pub sidebar_fixed: bool,
     dragging: bool,
     pub tree: Tree,
     pub tree_cursor: usize,
     pub tree_offset: usize,
+    /// Ctrl+F: looking for text in the file on screen.
+    pub find: Find,
+    /// Narrows the tree to the files it lets through; empty shows them all.
+    pub tree_filter: String,
+    /// The filter field has the keyboard (Shift+Tab from the tree).
+    pub filtering: bool,
 
     pub query: Query,
     /// The search box has the keyboard: letters edit it. Moving into the
@@ -142,10 +153,15 @@ impl App {
             notice: None,
             text_x: 0,
             sidebar: true,
+            hid_for_typing: false,
             sidebar_pct: 30,
+            sidebar_fixed: false,
             dragging: false,
             tree_cursor: 0,
             tree_offset: 0,
+            find: Find::default(),
+            tree_filter: String::new(),
+            filtering: false,
             query: Query::default(),
             typing: false,
             in_files: false,
@@ -348,8 +364,84 @@ impl App {
         }
         self.editing = true;
         self.typing = false;
+        self.hid_for_typing |= std::mem::replace(&mut self.sidebar, false);
         self.follow_editor();
         Action::None
+    }
+
+    /// Ctrl+F: find in the file on screen. Pressed again, or with no file
+    /// to look in, it is the search pane, with the text taken along.
+    fn start_find(&mut self) {
+        if self.picker.is_some() {
+            return;
+        }
+        if self.find.active || !self.selected().is_some_and(|(path, _)| path.is_file()) {
+            let text = std::mem::take(&mut self.find).text;
+            self.show_search();
+            if !text.is_empty() {
+                self.start_search(Some(text));
+            }
+            return;
+        }
+        if !self.editing && self.line_cursor.is_none() {
+            self.enter_preview();
+        }
+        self.find = Find::start(self.line_cursor.unwrap_or(0));
+    }
+
+    /// Keys for the find field. False: a command, not the field's.
+    fn find_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool) -> bool {
+        match k.code {
+            KeyCode::Esc => self.find = Find::default(),
+            KeyCode::Enter | KeyCode::Down => self.find_go(1),
+            KeyCode::Up => self.find_go(-1),
+            KeyCode::Char('u') if ctrl => {
+                self.find.text.clear();
+                self.find_go(0);
+            }
+            KeyCode::Backspace => {
+                self.find.text.pop();
+                self.find_go(0);
+            }
+            KeyCode::Char(c) if !ctrl && !alt => {
+                self.find.text.push(c);
+                self.find_go(0);
+            }
+            _ => return !ctrl && !alt,
+        }
+        true
+    }
+
+    /// Put the cursor on a match: see `Find::go`.
+    fn find_go(&mut self, by: isize) {
+        let Some((path, _)) = self.selected() else { return };
+        let mut find = std::mem::take(&mut self.find);
+        let lines = &self.view_doc(&path, 0).lines;
+        let to = find.go(lines, by).map(|(row, byte)| (row, lines[row][..byte].chars().count()));
+        self.find = find;
+        let Some((row, col)) = to else { return };
+        let typing = self.editing;
+        match self.editor() {
+            Some(editor) if typing => {
+                editor.go_to(row, col);
+                self.follow_editor();
+            }
+            _ => (self.line_cursor, self.follow_cursor) = (Some(row), true),
+        }
+    }
+
+    /// The pane's width is set by hand from here on, starting from the
+    /// width it has on screen.
+    fn fix_width(&mut self) {
+        if !self.sidebar_fixed && self.mode == Mode::Browse && self.main_area.width > 0 {
+            self.sidebar_pct = self.list_area.width * 100 / self.main_area.width;
+        }
+        self.sidebar_fixed = true;
+    }
+
+    fn stop_typing(&mut self) {
+        self.editing = false;
+        self.sidebar |= std::mem::take(&mut self.hid_for_typing);
     }
 
     /// The file and line on screen, for the editor program (`m`).
@@ -374,7 +466,10 @@ impl App {
 
     /// Text pasted by the terminal goes where typing goes.
     pub fn paste(&mut self, text: &str) {
-        if self.editing {
+        if self.find.active {
+            self.find.text.push_str(text.lines().next().unwrap_or(""));
+            self.find_go(0);
+        } else if self.editing {
             if let Some(editor) = self.editor() {
                 editor.insert(text);
             }
@@ -383,16 +478,40 @@ impl App {
             picker.edit(|q| q.push_str(text.trim()));
         } else if self.mode == Mode::Search && self.typing {
             self.edit(|t| t.push_str(text.lines().next().unwrap_or("")));
+        } else if self.in_field() {
+            self.narrow_tree(|t| t.push_str(text.trim()));
+        }
+    }
+
+    /// Letters go into a field of the left pane: the search's, or the
+    /// tree's filter.
+    pub fn in_field(&self) -> bool {
+        match self.mode {
+            Mode::Search => self.typing,
+            Mode::Browse => self.filtering,
         }
     }
 
     fn dispatch(&mut self, k: KeyEvent, asked: Option<Pending>) -> Action {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
+        // Ctrl+F finds in the file on screen. With Shift it is the search
+        // pane; a terminal that sends both alike gets there with Ctrl+F
+        // twice, or Alt+F.
+        if ctrl && !alt && k.code == KeyCode::Char('f') && !k.modifiers.contains(KeyModifiers::SHIFT) {
+            self.start_find();
+            return Action::None;
+        }
+        if self.find.active {
+            if self.find_key(k, ctrl, alt) {
+                return Action::None;
+            }
+            self.find = Find::default(); // a command: done finding
+        }
         // While typing in a file the keys are the file's: Ctrl+C copies.
         if self.editing && self.picker.is_none() {
             if k.code == KeyCode::Esc {
-                self.editing = false;
+                self.stop_typing();
                 return Action::None;
             }
             let page = self.preview_height.saturating_sub(2).max(1);
@@ -426,8 +545,8 @@ impl App {
 
     /// Keys for the tabs. None: not a tab key here.
     fn tab_key(&mut self, k: KeyEvent, ctrl: bool, alt: bool, asked: Option<Pending>) -> Option<Action> {
-        // letters are commands unless a search field is being typed into
-        let commands = !ctrl && !alt && !(self.mode == Mode::Search && self.typing);
+        // letters are commands unless a field is being typed into
+        let commands = !ctrl && !alt && !self.in_field();
         match k.code {
             KeyCode::PageDown if ctrl => self.cycle_tab(1),
             KeyCode::PageUp if ctrl => self.cycle_tab(-1),
@@ -445,7 +564,7 @@ impl App {
                     self.switch_tab(Some(i));
                 }
             }
-            KeyCode::Char('w') if ctrl && self.active.is_some() && !(self.mode == Mode::Search && self.typing) => {
+            KeyCode::Char('w') if ctrl && self.active.is_some() && !self.in_field() => {
                 let unsaved = self.active.and_then(|i| self.tabs.get(i)).is_some_and(Tab::dirty);
                 if unsaved && asked != Some(Pending::Close) {
                     self.pending = Some(Pending::Close);
@@ -480,7 +599,7 @@ impl App {
             tab.scroll = self.preview_scroll;
             tab.line = self.line_cursor;
         }
-        self.editing = false;
+        self.stop_typing();
         self.active = to;
         self.line_cursor = None;
         if let Some(tab) = to.and_then(|i| self.tabs.get(i)) {
@@ -488,7 +607,7 @@ impl App {
             self.preview_scroll = tab.scroll;
             self.line_cursor = tab.line.or(Some(tab.scroll));
             self.follow_cursor = false;
-            self.typing = false;
+            (self.typing, self.filtering) = (false, false);
             self.preview_key = Some((tab.path.clone(), None));
         }
     }
@@ -535,7 +654,7 @@ impl App {
         // search (where it is the previous hit).
         if matches!(k.code, KeyCode::Char('p' | 'P')) && (alt || (ctrl && self.mode == Mode::Browse)) {
             self.picker = Some(Picker::new(&self.root, self.tree.hidden));
-            self.editing = false;
+            self.stop_typing();
             if self.active.is_none() {
                 self.line_cursor = None;
             }
@@ -553,7 +672,7 @@ impl App {
             self.show_tree();
             return Action::None;
         }
-        if ctrl && matches!(k.code, KeyCode::Char('f' | 'F')) {
+        if (ctrl || alt) && matches!(k.code, KeyCode::Char('f' | 'F')) {
             self.show_search();
             return Action::None;
         }
@@ -568,6 +687,7 @@ impl App {
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         if alt && matches!(k.code, KeyCode::Left | KeyCode::Right) {
             let by: i16 = if k.code == KeyCode::Left { -5 } else { 5 };
+            self.fix_width();
             self.sidebar_pct = (self.sidebar_pct as i16 + by).clamp(15, 70) as u16;
             return Action::None;
         }
@@ -594,14 +714,17 @@ impl App {
 
     /// Keys while a line in the preview is picked. None: not handled here.
     fn cursor_key(&mut self, k: KeyEvent) -> Option<Action> {
-        // letters move too, unless they belong to the search box
-        let browse = self.mode == Mode::Browse || !self.typing;
+        // letters move too, unless they belong to a field
+        let browse = !self.in_field();
         let page = self.preview_height.saturating_sub(2).max(1) as isize;
         match k.code {
             KeyCode::Up => self.move_line(-1),
             KeyCode::Down => self.move_line(1),
             KeyCode::Char('k') if browse => self.move_line(-1),
             KeyCode::Char('j') if browse => self.move_line(1),
+            // half a page, as in less and ggd
+            KeyCode::Char('d') if browse => self.move_line((page / 2).max(1)),
+            KeyCode::Char('u') if browse => self.move_line(-(page / 2).max(1)),
             KeyCode::PageUp => self.move_line(-page),
             KeyCode::PageDown => self.move_line(page),
             KeyCode::Home => self.move_line(-(isize::MAX / 2)),
@@ -645,9 +768,7 @@ impl App {
                 self.picker = None;
                 if let Some(path) = chosen {
                     self.mode = Mode::Browse;
-                    if let Some(i) = self.tree.reveal(&path) {
-                        self.tree_cursor = i;
-                    }
+                    self.reveal(&path);
                     self.open_tab(path);
                 }
             }
@@ -668,6 +789,7 @@ impl App {
 
     pub fn show_tree(&mut self) {
         self.switch_tab(None); // the keyboard goes to the tree
+        self.filtering = false;
         if self.mode == Mode::Search {
             self.leave_search();
         }
@@ -765,9 +887,19 @@ impl App {
                 _ => {}
             }
         }
+        if self.filtering {
+            self.filter_key(k, ctrl);
+            return Action::None;
+        }
         match k.code {
             KeyCode::Char('q') => return Action::Quit,
             KeyCode::Char('/') => self.start_search(None),
+            // Up from the tree is its filter field; Esc drops the filter.
+            KeyCode::BackTab => {
+                self.switch_tab(None);
+                (self.filtering, self.sidebar) = (true, true);
+            }
+            KeyCode::Esc => self.narrow_tree(String::clear),
             KeyCode::Up | KeyCode::Char('k') => self.tree_cursor = self.tree_cursor.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => self.tree_cursor = (self.tree_cursor + 1).min(n.saturating_sub(1)),
             KeyCode::Home | KeyCode::Char('g') => self.tree_cursor = 0,
@@ -810,6 +942,9 @@ impl App {
             KeyCode::Char('.') => {
                 let at = self.tree.entries.get(self.tree_cursor).map(|e| e.path.clone());
                 self.tree.toggle_hidden();
+                if !self.tree_filter.is_empty() {
+                    self.tree.filter(&self.tree_filter);
+                }
                 self.tree_cursor = at.and_then(|p| self.tree.index_of(&p)).unwrap_or(0);
             }
             _ => {}
@@ -903,11 +1038,54 @@ impl App {
         let at = self.selected();
         self.mode = Mode::Browse;
         if let Some((path, _)) = at {
-            if let Some(i) = self.tree.reveal(&path) {
-                self.tree_cursor = i;
+            if self.reveal(&path) {
                 // Keep the preview where the hit was.
                 self.preview_key = Some((path, None));
             }
+        }
+    }
+
+    /// Put the tree on `path`, dropping a filter that hides it.
+    fn reveal(&mut self, path: &Path) -> bool {
+        let mut row = self.tree.reveal(path);
+        if row.is_none() && !self.tree_filter.is_empty() {
+            self.narrow_tree(String::clear);
+            row = self.tree.reveal(path);
+        }
+        row.inspect(|&i| self.tree_cursor = i).is_some()
+    }
+
+    /// Change the tree's filter. The cursor goes to the first file it lets
+    /// through; with the filter emptied it stays on the file it was on.
+    fn narrow_tree(&mut self, f: impl FnOnce(&mut String)) {
+        let before = self.tree_filter.clone();
+        f(&mut self.tree_filter);
+        if self.tree_filter == before {
+            return;
+        }
+        let at = self.tree.entries.get(self.tree_cursor).map(|e| e.path.clone());
+        self.tree.filter(&self.tree_filter);
+        self.tree_cursor = if self.tree_filter.trim().is_empty() {
+            at.and_then(|p| self.tree.reveal(&p)).unwrap_or(0)
+        } else {
+            self.tree.entries.iter().position(|e| !e.dir).unwrap_or(0)
+        };
+    }
+
+    /// Keys for the tree's filter field while it has the keyboard.
+    fn filter_key(&mut self, k: KeyEvent, ctrl: bool) {
+        match k.code {
+            KeyCode::Esc => {
+                self.filtering = false;
+                self.narrow_tree(String::clear);
+            }
+            KeyCode::Tab | KeyCode::Enter | KeyCode::Down => self.filtering = false,
+            KeyCode::Char('u') if ctrl => self.narrow_tree(String::clear),
+            KeyCode::Backspace => self.narrow_tree(|t| {
+                t.pop();
+            }),
+            KeyCode::Char(c) if !ctrl && !k.modifiers.contains(KeyModifiers::ALT) => self.narrow_tree(|t| t.push(c)),
+            _ => {}
         }
     }
 
@@ -957,6 +1135,7 @@ impl App {
             MouseEventKind::Drag(MouseButton::Left) if self.dragging => {
                 let w = self.main_area.width.max(1) as u32;
                 let x = m.column.saturating_sub(self.main_area.x) as u32 + 1;
+                self.sidebar_fixed = true;
                 self.sidebar_pct = ((x * 100 / w) as u16).clamp(15, 70);
             }
             MouseEventKind::Up(MouseButton::Left) if self.dragging => self.dragging = false,
@@ -1098,16 +1277,20 @@ mod tests {
         app.key(key(KeyCode::Down));
         app.key(key(KeyCode::Enter)); // type on line 2
         assert!(app.editing && app.tabs.len() == 1, "the edited file is a tab");
+        assert!(!app.sidebar, "typing has the full width");
         app.key(key(KeyCode::End));
         app.key(key(KeyCode::Char('0')));
         assert!(app.tabs[0].dirty());
-        // q is a letter while typing; Ctrl+Q asks, as does Ctrl+W after Esc
+        // q is a letter while typing; Ctrl+Q asks, as does Ctrl+W
         app.key(key(KeyCode::Char('q')));
         assert!(matches!(app.key(ctrl('q')), Action::None));
         assert!(app.message.as_deref().is_some_and(|m| m.contains("unsaved")));
-        app.key(key(KeyCode::Esc));
+        app.key(key(KeyCode::Char('!')));
         app.key(ctrl('w'));
-        assert_eq!(app.tabs.len(), 1, "not closed on the first Ctrl+W");
+        assert!(app.editing && app.tabs.len() == 1, "not closed on the first Ctrl+W");
+        app.key(key(KeyCode::Backspace));
+        app.key(key(KeyCode::Esc));
+        assert!(app.sidebar, "the pane is back after typing");
         app.key(ctrl('s'));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "x = 1\ny = 20q\n");
         assert!(!app.tabs[0].dirty() && app.notice.as_deref() == Some("saved"));
@@ -1146,6 +1329,9 @@ mod tests {
         let mut app = App::new(d.path().to_path_buf());
         app.key(key(KeyCode::Right));
         assert_eq!(app.line_cursor, Some(0));
+        app.key(key(KeyCode::Char('d')));
+        assert_eq!(app.line_cursor, Some(1), "d goes down half a page");
+        app.key(key(KeyCode::Char('u')));
         app.key(key(KeyCode::Down));
         app.key(key(KeyCode::Down));
         match app.key(key(KeyCode::Char('m'))) {
@@ -1167,7 +1353,7 @@ mod tests {
         std::fs::write(d.path().join("m/b.sql"), "orders\n").unwrap();
         let mut app = App::new(d.path().to_path_buf());
         app.key(ctrl('b'));
-        app.key(ctrl('f'));
+        app.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::ALT));
         assert!(app.sidebar && app.mode == Mode::Search);
         for c in "orders".chars() {
             app.key(key(KeyCode::Char(c)));
@@ -1189,7 +1375,7 @@ mod tests {
         assert!(!app.typing);
         app.key(key(KeyCode::Char('j')));
         assert_eq!((app.query.text.as_str(), app.selected().unwrap().1), ("orders", Some(4)));
-        app.key(ctrl('f'));
+        app.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::ALT));
         assert!(app.typing);
         assert_eq!(app.selected().unwrap().1, Some(4), "the results stay as they were");
     }
@@ -1287,6 +1473,62 @@ mod tests {
         }
         app.key(ctrl('w'));
         assert_eq!((app.tabs.len(), app.active), (0, None));
+    }
+
+    #[test]
+    fn ctrl_f_finds_in_the_file_reading_and_typing() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.py"), "a\nfoo\nb\nfoo x\n").unwrap();
+        let mut app = App::new(d.path().to_path_buf());
+        app.key(ctrl('f'));
+        assert!(app.find.active && app.line_cursor == Some(0), "the cursor goes into the file");
+        for c in "foo".chars() {
+            app.key(key(KeyCode::Char(c)));
+        }
+        assert_eq!((app.line_cursor, app.find.count), (Some(1), (1, 2)));
+        app.key(key(KeyCode::Enter));
+        assert_eq!(app.line_cursor, Some(3));
+        app.key(key(KeyCode::Enter));
+        assert_eq!(app.line_cursor, Some(1), "round to the first");
+        app.key(key(KeyCode::Esc));
+        assert!(!app.find.active && app.line_cursor == Some(1), "Esc leaves the cursor there");
+        app.key(key(KeyCode::Enter)); // typing
+        app.key(ctrl('f'));
+        app.key(key(KeyCode::Char('x')));
+        assert_eq!(app.tabs[0].editor.as_ref().unwrap().cursor(), (3, 4));
+        assert!(!app.tabs[0].dirty(), "the letters went to the field, not the file");
+        app.key(ctrl('s'));
+        assert!(!app.find.active && app.editing, "a command ends the find");
+        app.key(ctrl('f'));
+        app.key(key(KeyCode::Char('b')));
+        app.key(ctrl('f'));
+        assert!(!app.find.active && !app.editing && app.sidebar, "Ctrl+F again is the search pane");
+        assert_eq!((app.mode, app.query.text.as_str(), app.typing), (Mode::Search, "b", true));
+    }
+
+    #[test]
+    fn shift_tab_filters_the_tree_and_esc_brings_it_back() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("src/sales")).unwrap();
+        std::fs::write(d.path().join("src/sales/input.py"), "x\n").unwrap();
+        std::fs::write(d.path().join("src/sales/notes.md"), "x\n").unwrap();
+        std::fs::write(d.path().join("readme.md"), "x\n").unwrap();
+        let mut app = App::new(d.path().to_path_buf());
+        let names = |app: &App| app.tree.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+        app.key(key(KeyCode::BackTab));
+        for c in "sales py".chars() {
+            app.key(key(KeyCode::Char(c)));
+        }
+        assert_eq!(names(&app), ["src", "sales", "input.py"]);
+        assert!(app.selected().unwrap().0.ends_with("input.py"), "on the first file");
+        app.key(key(KeyCode::Tab));
+        assert!(!app.filtering, "Tab goes down into the tree");
+        app.key(key(KeyCode::Char('k')));
+        assert_eq!((app.tree_cursor, app.tree_filter.as_str()), (1, "sales py"), "letters move again");
+        app.key(key(KeyCode::Char('j')));
+        app.key(key(KeyCode::Esc));
+        assert_eq!(names(&app), ["src", "sales", "input.py", "notes.md", "readme.md"]);
+        assert_eq!(app.tree.entries[app.tree_cursor].name, "input.py", "still on the file");
     }
 
     #[test]

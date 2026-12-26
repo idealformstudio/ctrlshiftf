@@ -152,8 +152,9 @@ impl Editor {
                     self.insert(&text);
                 }
             }
-            // Ctrl+Backspace arrives as Ctrl+W or Ctrl+H, by terminal.
-            KeyCode::Char('w' | 'h') if ctrl => drop(self.area.delete_word()),
+            // Ctrl+Backspace arrives as itself or as Ctrl+H, by terminal.
+            // (Ctrl+W is not a word delete here: it closes the tab.)
+            KeyCode::Char('h') if ctrl => drop(self.area.delete_word()),
             KeyCode::Backspace if ctrl => drop(self.area.delete_word()),
             KeyCode::Delete if ctrl => drop(self.area.delete_next_word()),
             KeyCode::Backspace => drop(self.area.delete_char()),

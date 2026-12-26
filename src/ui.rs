@@ -41,8 +41,15 @@ fn draw_panes(f: &mut Frame, app: &mut App) {
         draw_status(f, app, status);
         return;
     }
-    let pct = app.sidebar_pct;
-    let [left, right] = Layout::horizontal([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).areas(main);
+    // The tree's pane fits its names, within limits; the search's, and a
+    // width set by hand, is a share of the window.
+    let share = |pct: u16| (main.width as u32 * pct as u32 / 100) as u16;
+    let width = if app.mode == Mode::Browse && !app.sidebar_fixed {
+        (app.tree.name_width() as u16 + 2).clamp(share(20), share(45))
+    } else {
+        share(app.sidebar_pct)
+    };
+    let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(0)]).areas(main);
     app.divider_x = Some(left.x + left.width.saturating_sub(1));
     app.list_area = left;
     app.preview_area = right;
@@ -54,6 +61,9 @@ fn draw_panes(f: &mut Frame, app: &mut App) {
         Mode::Search => draw_search(f, app, inner),
     }
     draw_preview(f, app, right);
+    if app.mode == Mode::Browse {
+        draw_long_name(f, app, inner, main);
+    }
     draw_status(f, app, status);
 }
 
@@ -76,7 +86,20 @@ fn home_relative(app: &App) -> String {
 
 fn draw_tree(f: &mut Frame, app: &mut App, area: Rect) {
     let [head, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-    f.render_widget(Paragraph::new(Line::styled(home_relative(app), dim().add_modifier(Modifier::BOLD))), head);
+    // The folder's name, or the filter while there is one, on the same line.
+    let blue = Style::default().fg(Color::Blue);
+    let heading = if app.filtering {
+        Line::from(vec![
+            Span::styled("files ", blue.add_modifier(Modifier::BOLD)),
+            Span::styled(app.tree_filter.clone(), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled("▏", blue),
+        ])
+    } else if !app.tree_filter.is_empty() {
+        Line::from(vec![Span::styled("files ", dim()), Span::raw(app.tree_filter.clone())])
+    } else {
+        Line::styled(home_relative(app), dim().add_modifier(Modifier::BOLD))
+    };
+    f.render_widget(Paragraph::new(heading), head);
     app.list_top = list.y;
     let h = list.height as usize;
     follow(&mut app.tree_offset, app.tree_cursor, h);
@@ -87,18 +110,32 @@ fn draw_tree(f: &mut Frame, app: &mut App, area: Rect) {
         .enumerate()
         .skip(app.tree_offset)
         .take(h)
-        .map(|(i, e)| {
-            let indent = "  ".repeat(e.depth);
-            let (marker, style) = if e.dir {
-                (if e.expanded { "▾ " } else { "▸ " }, Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD))
-            } else {
-                ("  ", Style::default())
-            };
-            let line = Line::from(vec![Span::raw(indent), Span::styled(marker, dim()), Span::styled(e.name.clone(), style)]);
-            if i == app.tree_cursor { line.style(selected()) } else { line }
-        })
+        .map(|(i, e)| if i == app.tree_cursor { tree_row(e).style(selected()) } else { tree_row(e) })
         .collect();
     f.render_widget(Paragraph::new(lines), list);
+}
+
+fn tree_row(e: &tree::Entry) -> Line<'static> {
+    let (marker, style) = if e.dir {
+        (if e.expanded { "▾ " } else { "▸ " }, Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD))
+    } else {
+        ("  ", Style::default())
+    };
+    Line::from(vec![Span::raw("  ".repeat(e.depth)), Span::styled(marker, dim()), Span::styled(e.name.clone(), style)])
+}
+
+/// The tree's row under the cursor again, running on over the file, when
+/// the pane cuts its name short. Only while the keyboard is in the tree.
+fn draw_long_name(f: &mut Frame, app: &App, pane: Rect, main: Rect) {
+    let Some(e) = app.tree.entries.get(app.tree_cursor) else { return };
+    let row = tree_row(e).style(selected());
+    let y = app.list_top + app.tree_cursor.saturating_sub(app.tree_offset) as u16;
+    if row.width() <= pane.width as usize || y >= pane.bottom() || app.active.is_some() || app.line_cursor.is_some() {
+        return;
+    }
+    let area = Rect { x: pane.x, y, width: (row.width() as u16 + 1).min(main.width), height: 1 };
+    f.render_widget(Clear, area);
+    f.render_widget(Paragraph::new(row), area);
 }
 
 fn toggle(label: &str, on: bool) -> Span<'static> {
@@ -267,7 +304,9 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     }
 
     let h = body.height as usize;
-    let re = if app.mode == Mode::Search { app.query.regex() } else { None };
+    // Marked in the text: what Ctrl+F looks for, else the search's hits.
+    let finding = app.find.active;
+    let re = app.find.regex().or_else(|| if app.mode == Mode::Search { app.query.regex() } else { None });
     let dark_focus = faint_bar();
     // Clamp the scroll and the picked line before colouring down to them.
     let len = app.view_doc(&path, 0).lines.len();
@@ -320,16 +359,25 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
                     line
                 };
             };
-            // typing: the selection shown, long lines shifted to the cursor
+            // typing: the selection shown (or what Ctrl+F found), long
+            // lines shifted to the cursor
             let byte = |col: usize| text.char_indices().nth(col).map_or(text.len(), |(b, _)| b);
-            let marks: Vec<(usize, usize)> = selection
-                .filter(|((r0, _), (r1, _))| (*r0..=*r1).contains(&i))
-                .map(|((r0, c0), (r1, c1))| (if i == r0 { byte(c0) } else { 0 }, if i == r1 { byte(c1) } else { text.len() }))
-                .into_iter()
-                .collect();
+            let (marks, style): (Vec<(usize, usize)>, Style) = match &re {
+                Some(r) if finding => (r.find_iter(text).map(|m| (m.start(), m.end())).collect(), mark()),
+                _ => (
+                    selection
+                        .filter(|((r0, _), (r1, _))| (*r0..=*r1).contains(&i))
+                        .map(|((r0, c0), (r1, c1))| {
+                            (if i == r0 { byte(c0) } else { 0 }, if i == r1 { byte(c1) } else { text.len() })
+                        })
+                        .into_iter()
+                        .collect(),
+                    selected(),
+                ),
+            };
             let number = if picked == Some(i) { Style::default().add_modifier(Modifier::BOLD) } else { dim() };
             let mut spans = vec![Span::styled(format!("{:>width$} ", i + 1), number)];
-            spans.extend(clip(overlay(&pieces, &marks, selected()), hscroll, text_width));
+            spans.extend(clip(overlay(&pieces, &marks, style), hscroll, text_width));
             Line::from(spans)
         })
         .collect();
@@ -405,20 +453,35 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         Line::styled(m.clone(), Style::default().fg(Color::Red))
     } else if let Some(n) = &app.notice {
         Line::styled(n.clone(), Style::default().fg(Color::Green))
+    } else if app.find.active {
+        let blue = Style::default().fg(Color::Blue);
+        let count = match app.find.count {
+            _ if app.find.text.is_empty() => String::new(),
+            (_, 0) => "no match  ".into(),
+            (i, n) => format!("{i} of {n}  "),
+        };
+        Line::from(vec![
+            Span::styled("find ", blue.add_modifier(Modifier::BOLD)),
+            Span::styled(app.find.text.clone(), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled("▏", blue),
+            Span::styled(format!("  {count}Enter ↓ next  ↑ previous  Esc done  Ctrl+F again: all files"), dim()),
+        ])
     } else {
         let hints = if app.picker.is_some() {
             "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab, the tree follows  Esc cancel"
         } else if app.editing {
-            "typing  Ctrl+S save  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+Shift+T shell"
+            "typing  Ctrl+S save  Ctrl+F find  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+W close"
         } else if app.line_cursor.is_some() && app.active.is_some() {
-            "↑↓ move in the file  Enter type here  m micro  ← h to the explorer  Ctrl+←/→ explorer and tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
+            "↑↓ move in the file  d u half page  Ctrl+F find  Enter type here  m micro  ← h to the explorer  Ctrl+←/→ explorer and tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
-            "↑↓ pick line  Enter type here  m micro  ← back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
+            "↑↓ pick line  d u half page  Ctrl+F find  Enter type here  m micro  ← back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {
             "→ back into the file  Enter type in it  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P file"
         } else {
             match (app.mode, app.sidebar) {
-            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
+            (Mode::Browse, true) if app.filtering => "words of the path, *.py, !not  Tab or ↓ into the tree  Esc all files",
+            (Mode::Browse, true) if !app.tree_filter.is_empty() => "↑↓ move  → open / into file  ← close  Enter type in it  t keep as tab  Shift+Tab change the filter  Esc all files  Ctrl+Shift+F search  q quit",
+            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Shift+Tab filter files  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
             (Mode::Search, true) => "↑↓ jk hits  Tab next file  → l into file  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",

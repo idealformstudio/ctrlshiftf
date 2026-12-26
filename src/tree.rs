@@ -1,10 +1,16 @@
 //! The folder as a flat list of visible rows. Expanding a folder inserts its
 //! children right after it; collapsing removes everything deeper below it.
+//! A filter narrows it to the files that pass, every folder above them open.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use ignore::WalkBuilder;
+
+use crate::search::path_matches;
+
+/// Files a filter looks through at most.
+const MAX_FILES: usize = 100_000;
 
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -19,6 +25,10 @@ pub struct Tree {
     pub root: PathBuf,
     pub entries: Vec<Entry>,
     pub hidden: bool,
+    /// Under a filter: the files it lets through and the folders above them.
+    kept: Option<HashSet<PathBuf>>,
+    /// Every file under the root, listed once per filter and then narrowed.
+    files: Vec<PathBuf>,
 }
 
 /// The children of `dir`, folders first, each group by name. Respects
@@ -50,7 +60,51 @@ pub fn children(dir: &Path, depth: usize, hidden: bool) -> Vec<Entry> {
 impl Tree {
     pub fn new(root: PathBuf, hidden: bool) -> Self {
         let entries = children(&root, 0, hidden);
-        Tree { root, entries, hidden }
+        Tree { root, entries, hidden, kept: None, files: vec![] }
+    }
+
+    fn kids(&self, dir: &Path, depth: usize) -> Vec<Entry> {
+        let mut out = children(dir, depth, self.hidden);
+        if let Some(kept) = &self.kept {
+            out.retain(|e| kept.contains(&e.path));
+        }
+        out
+    }
+
+    /// Narrow the tree to the files `filter` lets through, read like the
+    /// search's files field, with every folder on the way open. An empty
+    /// filter brings the whole tree back, folders closed.
+    pub fn filter(&mut self, filter: &str) {
+        if filter.trim().is_empty() {
+            (self.kept, self.files) = (None, vec![]);
+            self.entries = self.kids(&self.root, 0);
+            return;
+        }
+        if self.files.is_empty() {
+            self.files = WalkBuilder::new(&self.root)
+                .hidden(!self.hidden)
+                .filter_entry(|e| e.file_name() != ".git")
+                .build()
+                .filter_map(Result::ok)
+                .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+                .map(|e| e.into_path())
+                .take(MAX_FILES)
+                .collect();
+        }
+        let mut kept = HashSet::new();
+        for file in &self.files {
+            let rel = file.strip_prefix(&self.root).unwrap_or(file);
+            if path_matches(filter, &rel.to_string_lossy()) {
+                kept.extend(file.ancestors().take_while(|p| *p != self.root).map(Path::to_path_buf));
+            }
+        }
+        self.kept = Some(kept);
+        self.entries = self.kids(&self.root, 0);
+        let mut i = 0;
+        while i < self.entries.len() {
+            self.expand(i);
+            i += 1;
+        }
     }
 
     /// Show a folder's children under it. False if not a closed folder.
@@ -59,7 +113,7 @@ impl Tree {
         if !e.dir || e.expanded {
             return false;
         }
-        let kids = children(&e.path, e.depth + 1, self.hidden);
+        let kids = self.kids(&e.path, e.depth + 1);
         self.entries[i].expanded = true;
         self.entries.splice(i + 1..i + 1, kids);
         true
@@ -119,7 +173,8 @@ impl Tree {
             .map(|e| e.path.clone())
             .collect();
         self.hidden = !self.hidden;
-        self.entries = children(&self.root, 0, self.hidden);
+        self.files.clear();
+        self.entries = self.kids(&self.root, 0);
         let mut i = 0;
         while i < self.entries.len() {
             if open.contains(&self.entries[i].path) {
@@ -127,6 +182,14 @@ impl Tree {
             }
             i += 1;
         }
+    }
+
+    /// Columns that show nine rows in ten in full, indent and marker
+    /// included: the odd long name does not get to set the pane's width.
+    pub fn name_width(&self) -> usize {
+        let mut widths: Vec<usize> = self.entries.iter().map(|e| e.depth * 2 + 2 + e.name.chars().count()).collect();
+        widths.sort_unstable();
+        widths.get((widths.len() * 9).div_ceil(10).saturating_sub(1)).copied().unwrap_or(0)
     }
 
     pub fn index_of(&self, path: &Path) -> Option<usize> {
@@ -191,6 +254,34 @@ mod tests {
         let i = t.reveal(&d.path().join("src/inner/deep.py")).unwrap();
         assert_eq!(t.entries[i].name, "deep.py");
         assert_eq!(t.reveal(&d.path().join("nope")), None);
+    }
+
+    #[test]
+    fn filter_keeps_matching_files_with_their_folders_open() {
+        let d = fixture();
+        let mut t = Tree::new(d.path().to_path_buf(), false);
+        t.filter("py !main");
+        assert_eq!(names(&t), ["src", "  inner", "    deep.py"]);
+        assert!(t.collapse(0) && t.expand(0), "a folder opens on its kept files only");
+        assert_eq!(names(&t), ["src", "  inner"]);
+        t.filter("nothing");
+        assert!(t.entries.is_empty());
+        t.filter(" ");
+        assert_eq!(names(&t), ["src", "apple.txt", "Zed.md"]);
+    }
+
+    #[test]
+    fn name_width_follows_the_open_folders_not_the_longest_name() {
+        let d = fixture();
+        for i in 0..8 {
+            fs::write(d.path().join(format!("f{i}.txt")), "x").unwrap();
+        }
+        fs::write(d.path().join("a_name_far_longer_than_all_the_others.txt"), "x").unwrap();
+        let mut t = Tree::new(d.path().to_path_buf(), false);
+        assert_eq!(t.name_width(), 2 + "apple.txt".len(), "the one long name is left out");
+        t.expand(0);
+        t.expand(1);
+        assert!(t.name_width() >= 4 + "main.py".len(), "deeper rows count with their indent");
     }
 
     #[test]

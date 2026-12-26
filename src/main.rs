@@ -2,6 +2,7 @@ mod app;
 mod clipboard;
 mod edit;
 mod editor;
+mod find;
 mod highlight;
 mod picker;
 mod search;

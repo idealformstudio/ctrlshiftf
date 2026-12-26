@@ -176,7 +176,11 @@ fn starry_banner() -> Vec<Line<'static>> {
 /// there is room, and the keys to start with.
 fn draw_splash(f: &mut Frame, area: Rect) {
     let keys = [
-        ("↑ ↓  Enter", "browse the tree, go into a file"),
+        ("↑ ↓  j k", "move in the tree"),
+        ("→ ←  l h", "open and close a folder"),
+        ("Enter  Esc", "into a file, and back out"),
+        ("d u  Space w", "in a file: half a page, a page, down and up"),
+        ("g G", "in a file: the top, the bottom"),
         ("Ctrl+P", "go to a file by name"),
         ("Ctrl+F", "find: a name in the tree, text in a file"),
         ("Ctrl+Shift+F", "search in all files"),

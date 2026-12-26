@@ -619,6 +619,7 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     let scroll = app.preview_scroll;
     let picked = app.line_cursor;
     let picked_style = Style::default().bg(Color::Indexed(if crate::highlight::prefers_dark_cached() { 24 } else { 153 }));
+    let plain = app.plain;
     let doc = app.view_doc(&path, scroll + h);
     if let Some(note) = &doc.note {
         f.render_widget(Paragraph::new(Line::styled(note.clone(), dim())), body);
@@ -629,10 +630,17 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
         Some(r) if finding => (0..doc.lines.len()).filter(|&i| r.is_match(&doc.lines[i])).collect(),
         _ => vec![],
     };
+    // While reading, a CSV is a table and Markdown is drawn; `v` for plain.
+    let view = if typing.is_none() && !plain { crate::render::View::of(&path, &doc.lines) } else { None };
     let lines: Vec<Line> = (scroll..(scroll + h).min(doc.lines.len()))
         .map(|i| {
-            let pieces = doc.pieces(i);
-            let text = &doc.lines[i];
+            let drawn = view.as_ref().map(|v| v.line(&doc.lines, i));
+            let drawn_text: Option<String> = drawn.as_ref().map(|p| p.iter().map(|(_, t)| t.as_str()).collect());
+            let pieces = match &drawn {
+                Some(p) => p.iter().map(|(s, t)| (*s, t.as_str())).collect(),
+                None => doc.pieces(i),
+            };
+            let text: &str = drawn_text.as_deref().unwrap_or(&doc.lines[i]);
             let Some((_, selection, hscroll)) = typing else {
                 // reading: search matches marked, the picked line barred
                 let marks: Vec<(usize, usize)> =
@@ -749,9 +757,9 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         let hints = if app.editing {
             "typing  Ctrl+S save  Ctrl+F find  Ctrl+O other file  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+W close"
         } else if app.line_cursor.is_some() && app.active.is_some() {
-            "↑↓ move in the file  Space w page  d u half  g G ends  / Ctrl+F find  ? commands  B blame  Ctrl+O other file  Enter type here  m micro  Esc q ⌫ back to the tree  [ ] or Alt+1… tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
+            "↑↓ move in the file  Space w page  d u half  g G ends  / Ctrl+F find  ? commands  B blame  v plain or drawn  Ctrl+O other file  Enter type here  m micro  Esc q ⌫ back to the tree  [ ] or Alt+1… tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
-            "↑↓ pick line  Space w page  d u half  g G ends  / Ctrl+F find  ? commands  B blame  Ctrl+O other file  Enter type here  m micro  Esc q ⌫ Tab back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
+            "↑↓ pick line  Space w page  d u half  g G ends  / Ctrl+F find  ? commands  B blame  v plain or drawn  Ctrl+O other file  Enter type here  m micro  Esc q ⌫ Tab back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {
             "Enter type in the file  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+P go to file  Ctrl+Shift+P commands"
         } else {

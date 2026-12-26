@@ -45,6 +45,12 @@ finds in the file, with a map at the right edge of where it is found. `B`
 shows git blame beside the file. Ctrl+O goes back to the file you were in
 before, and again to return.
 
+**Tables, Markdown, pictures.** While reading, a `.csv` file is a table
+with its columns in line, and Markdown is drawn: headings, lists, code,
+bold and links. One line of the file is still one row, so the cursor and
+find work as ever; `v` shows the plain text and back, and typing is always
+in the plain text.
+
 **Changes.** In a git repository the tree shows what has changed as it
 happens: a modified file is yellow with an `M`, a new one green with an
 `A`, and a folder with changes in it has a dot. `c` narrows the tree to

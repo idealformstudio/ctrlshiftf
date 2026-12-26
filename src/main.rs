@@ -7,6 +7,7 @@ mod editor;
 mod find;
 mod highlight;
 mod palette;
+mod render;
 mod search;
 mod tree;
 mod ui;

@@ -105,6 +105,8 @@ pub struct App {
     pub palette: Option<Palette>,
     /// The opening screen, until the first key or click.
     pub splash: bool,
+    /// `v`: show a CSV or Markdown file as its plain text, not drawn.
+    pub plain: bool,
     /// `B`: who changed each line last, beside the file while reading it;
     /// kept for the file it was asked for.
     pub blame_on: bool,
@@ -207,6 +209,7 @@ impl App {
             prompt: None,
             palette: None,
             splash: true,
+            plain: false,
             blame_on: false,
             blame_note: None,
             blame: None,
@@ -1097,6 +1100,7 @@ impl App {
             KeyCode::Char('b' | 'w') if browse => self.move_line(-page),
             KeyCode::Char(' ' | 'f') if browse => self.move_line(page),
             KeyCode::Char('/') if browse => self.start_find(),
+            KeyCode::Char('v') if browse => self.plain = !self.plain,
             KeyCode::Char('B') if browse => {
                 self.blame_on = !self.blame_on;
                 self.blame = None; // asked again: the file may have changed

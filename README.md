@@ -17,7 +17,8 @@ csf -s orders    # straight into a search
 **File first.** The file has the whole width and never moves. The tree and
 the search are boxes that float over its right side, where lines of code
 seldom reach, and they step aside when you go into a file: Enter goes in,
-Esc (or `q`) comes back out. `CSF_SIDE=left` or `bottom` puts the boxes
+Esc (or `q`, or Backspace) comes back out. Tab goes in and leaves the box
+open, and Tab again comes back. `CSF_SIDE=left` or `bottom` puts the boxes
 somewhere else.
 
 **Browse.** Ctrl+Shift+E (Alt+E) is the tree: folders first, .gitignore
@@ -32,7 +33,8 @@ and in the file. Esc goes back to the tree with that file selected.
 type a few words of the path in any order (`sales py`, or `*.sql !test`,
 read like the search's files field) and the tree narrows to the files
 that match, their folders open. ↑ ↓ choose, Enter opens the file as a tab.
-Shift+Tab from the tree reaches the same filter.
+In the tree, Ctrl+F or `/` reaches the same filter: Ctrl+F finds in what
+the keyboard is on, a name in the tree, text in a file.
 
 **Reading.** In a file the keys are those of less: Space and `w` a page
 down and up, `d` and `u` half a page, `g` and `G` the ends. Ctrl+F or `/`
@@ -54,7 +56,7 @@ deletes it: to the trash where the desktop has one (`gio trash`, `trash`),
 else for good.
 
 **Tabs.** The file view normally previews whatever the tree or the search
-is on. `t` keeps that file open as a tab, and Ctrl+Shift+P always opens
+is on. `t` keeps that file open as a tab, the keyboard staying where it is to keep more, and Ctrl+Shift+P always opens
 one. Ctrl+PageDown and Ctrl+PageUp go round the tabs, Alt+1 to Alt+9 jump
 to one, Ctrl+W closes it. A tab has the keyboard: ↑ ↓ move in its file,
 which remembers where you were. Esc (or `q`) hands the keyboard back to the tree or
@@ -94,10 +96,10 @@ match is highlighted. Files csf could not write back exactly as they were
 | Enter | into the file; again: type in it | into the file at the hit; again: type there |
 | in a file: Space f / b w, d / u, g / G, j e / k y | as in less: a page down / up, half a page, top / bottom, a line | same |
 | B in a file | git blame beside the file: commit, age and author for each line | same |
-| Esc (q) in a file | back to the tree | back to the results |
+| Esc (q, Backspace) in a file | back to the tree | back to the results |
 | m | the file in the editor program | same, at the hit |
-| Ctrl+Shift+F (Alt+F, /) | search box | search box |
-| Ctrl+F (/ in a file) | find in the file on screen; again: the search box, with that text | same |
+| Ctrl+Shift+F (Alt+F) | search box | search box (also /) |
+| Ctrl+F (/) | in the tree: its filter; in a file: find in it; again: the search box, with that text | same |
 | Ctrl+Shift+E (Alt+E) | tree box | tree box |
 | Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
 | t | keep the file as a tab | same, in the results |
@@ -105,7 +107,8 @@ match is highlighted. Files csf could not write back exactly as they were
 | r / D D | rename / delete, in the tree | |
 | c | only the changed files, and back | |
 | Ctrl+→ / Ctrl+← | sideways: the tree or search, then each tab | same, outside typing |
-| Ctrl+Tab / Ctrl+Shift+Tab (Ctrl+PgDn / Ctrl+PgUp), Alt+1…9, a click | next / previous tab, tab by number | same |
+| ] / [ (Ctrl+PgDn / Ctrl+PgUp, Ctrl+Tab / Ctrl+Shift+Tab), Alt+1…9, a click | next / previous tab, tab by number | same |
+| Tab | into the file with the box open, and back | next file |
 | Ctrl+W | close the tab | same, outside the search box |
 | Ctrl+Shift+B (Alt+B) | hide or show the box | hide or show the box |
 | Ctrl+Shift+G (Alt+G) | [ggd](https://github.com/idealformstudio/gitgraphd) on this folder | same |
@@ -146,8 +149,8 @@ bindings = [
   { key = "B", mods = "Control|Shift", chars = "\u001bb" },  # Alt+B
   { key = "G", mods = "Control|Shift", chars = "\u001bg" },  # Alt+G
   { key = "P", mods = "Control|Shift", chars = "\u001bp" },  # Alt+P
-  { key = "Tab", mods = "Control", chars = "\u001b[6;5~" },        # Ctrl+PageDown
-  { key = "Tab", mods = "Control|Shift", chars = "\u001b[5;5~" },  # Ctrl+PageUp
+  { key = "]", mods = "Control|Shift", chars = "\u001b[6;5~" },  # Ctrl+PageDown: next tab
+  { key = "[", mods = "Control|Shift", chars = "\u001b[5;5~" },  # Ctrl+PageUp: previous tab
   { key = "T", mods = "Control|Shift", chars = "\u001bt" },  # Alt+T
 ]
 ```

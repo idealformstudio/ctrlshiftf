@@ -533,6 +533,21 @@ impl App {
     /// Ctrl+F: find in the file on screen. Pressed again, or with no file
     /// to look in, it is the search pane, with the text taken along.
     fn start_find(&mut self) {
+        // In the tree it is the tree's filter: a file found by its name.
+        // Again from the filter: the search, with what was typed.
+        if self.in_tree() {
+            if !self.filtering {
+                self.filtering = true;
+                return;
+            }
+            let text = self.tree_filter.clone();
+            self.narrow_tree(String::clear);
+            self.show_search();
+            if !text.is_empty() {
+                self.start_search(Some(text));
+            }
+            return;
+        }
         if self.find.active || !self.selected().is_some_and(|(path, _)| path.is_file()) {
             let text = std::mem::take(&mut self.find).text;
             self.show_search();
@@ -856,6 +871,8 @@ impl App {
                 }
             }
             KeyCode::Char('t') if commands => self.keep_tab(),
+            KeyCode::Char(']') if commands => self.cycle_tab(1),
+            KeyCode::Char('[') if commands => self.cycle_tab(-1),
             // In the tree: r a new name, D delete (asked twice).
             KeyCode::Char(c @ ('r' | 'D')) if commands && self.in_tree() => {
                 let e = self.tree.entries.get(self.tree_cursor)?;
@@ -935,6 +952,14 @@ impl App {
             return;
         }
         let Some((path, _)) = self.browsed().filter(|(p, _)| !p.is_dir()) else { return };
+        // From the tree or the results the keyboard stays there, to keep
+        // more; from inside the file it stays in the file, now a tab.
+        if self.line_cursor.is_none() {
+            if !self.tabs.iter().any(|t| t.path == path) {
+                self.tabs.push(Tab { path, scroll: self.preview_scroll, line: None, editor: None });
+            }
+            return;
+        }
         let (scroll, line) = (self.preview_scroll, self.line_cursor);
         self.open_tab(path);
         (self.preview_scroll, self.line_cursor) = (scroll, line.or(Some(scroll)));
@@ -1041,7 +1066,7 @@ impl App {
             KeyCode::End => self.move_line(isize::MAX / 2),
             // Enter came in, Esc goes back out: the arrows stay in the file.
             KeyCode::Esc => self.leave_file(),
-            KeyCode::Char('q') if browse => self.leave_file(),
+            KeyCode::Char('q') | KeyCode::Backspace | KeyCode::Tab | KeyCode::BackTab if browse => self.leave_file(),
             KeyCode::Enter => {
                 let (path, _) = self.selected()?;
                 let pattern = (self.mode == Mode::Search).then(|| self.query.pattern());
@@ -1180,12 +1205,13 @@ impl App {
         }
         match k.code {
             KeyCode::Char('q') => return Action::Quit,
-            KeyCode::Char('/') => self.start_search(None),
+            KeyCode::Char('/') => self.filtering = true,
             // Up from the tree is its filter field; Esc drops the filter.
-            KeyCode::BackTab => {
-                self.switch_tab(None);
-                self.line_cursor = None;
-                (self.filtering, self.sidebar) = (true, true);
+            // Tab goes into the file and leaves the box open; Tab again
+            // comes back.
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.enter_preview();
+                self.sidebar |= std::mem::take(&mut self.hid_for_file);
             }
             KeyCode::Esc => self.narrow_tree(String::clear),
             KeyCode::Char('c') => self.toggle_changes(),
@@ -1803,8 +1829,10 @@ mod tests {
         let mut app = App::new(d.path().to_path_buf());
         let shown = |app: &App| app.selected().unwrap().0.file_name().unwrap().to_string_lossy().into_owned();
         let ctrl_page = |code| KeyEvent::new(code, KeyModifiers::CONTROL);
-        app.key(key(KeyCode::Char('t'))); // keep a.sql
-        assert_eq!((app.tabs.len(), app.active), (1, Some(0)));
+        app.key(key(KeyCode::Char('t'))); // keep a.sql: the keyboard stays in the tree
+        assert_eq!((app.tabs.len(), app.active), (1, None));
+        app.key(key(KeyCode::Char(']'))); // to the tab
+        assert_eq!(app.active, Some(0));
         app.key(key(KeyCode::Down)); // a tab has the keyboard: this moves in the file
         app.key(key(KeyCode::Down));
         assert_eq!((app.line_cursor, app.tree_cursor), (Some(2), 0));
@@ -1845,7 +1873,18 @@ mod tests {
         std::fs::write(d.path().join("a.py"), "a\nfoo\nb\nfoo x\n").unwrap();
         let mut app = App::new(d.path().to_path_buf());
         app.key(ctrl('f'));
-        assert!(app.find.active && app.line_cursor == Some(0), "the cursor goes into the file");
+        assert!(app.filtering && !app.find.active, "in the tree Ctrl+F is the tree's filter");
+        app.key(key(KeyCode::Esc));
+        app.key(key(KeyCode::Tab));
+        assert!(app.sidebar && app.line_cursor == Some(0), "Tab goes into the file, the box stays");
+        app.key(key(KeyCode::Tab));
+        assert!(app.line_cursor.is_none(), "and Tab comes back");
+        app.key(key(KeyCode::Enter));
+        app.key(key(KeyCode::Backspace));
+        assert!(app.line_cursor.is_none() && app.sidebar, "Backspace goes back too");
+        app.key(key(KeyCode::Enter));
+        app.key(ctrl('f'));
+        assert!(app.find.active && app.line_cursor == Some(0), "in the file it finds in the file");
         for c in "foo".chars() {
             app.key(key(KeyCode::Char(c)));
         }
@@ -1896,7 +1935,7 @@ mod tests {
     }
 
     #[test]
-    fn shift_tab_filters_the_tree_and_esc_brings_it_back() {
+    fn slash_filters_the_tree_and_esc_brings_it_back() {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("src/sales")).unwrap();
         std::fs::write(d.path().join("src/sales/input.py"), "x\n").unwrap();
@@ -1904,7 +1943,7 @@ mod tests {
         std::fs::write(d.path().join("readme.md"), "x\n").unwrap();
         let mut app = App::new(d.path().to_path_buf());
         let names = |app: &App| app.tree.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
-        app.key(key(KeyCode::BackTab));
+        app.key(key(KeyCode::Char('/')));
         for c in "sales py".chars() {
             app.key(key(KeyCode::Char(c)));
         }

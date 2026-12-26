@@ -31,11 +31,13 @@ and the tree opens down to it.
 is on. `t` keeps that file open as a tab, and the file picker always opens
 one. Ctrl+PageDown and Ctrl+PageUp go round the tabs, Alt+1 to Alt+9 jump
 to one, Ctrl+W closes it. A tab has the keyboard: ↑ ↓ move in its file,
-which remembers where you were. ← (or `h`) hands the keyboard back to the tree or
+which remembers where you were. Esc (or `q`) hands the keyboard back to the tree or
 the results; Ctrl+← and Ctrl+→ step sideways through them and the tabs.
 
-**Editing.** Enter on a file puts the cursor in it, on the line you were
-on, and you type. The file becomes a tab, with a dot while it has unsaved
+**Editing.** Enter on a file goes into it, to read and move about; Enter
+again and you type on that line. Esc goes back the same way: out of
+typing, then out of the file. The arrows stay where they are: in the tree
+they open and close folders, in the file they move. The file becomes a tab, with a dot while it has unsaved
 text. It is for the quick fix where you are reading, not a second editor:
 
 | Key | |
@@ -63,10 +65,12 @@ match is highlighted. Files csf could not write back exactly as they were
 | ← (h) | close folder, or go to its parent | |
 | Tab / Shift+Tab | | down / up: search text, files field, then file by file |
 | Alt+↓ / Alt+↑ | | next / previous file |
-| Enter | type in the file | type in the file at the hit |
+| Enter | into the file; again: type in it | into the file at the hit; again: type there |
+| in a file: Space f / b w, d / u, g / G, j e / k y | as in less: a page down / up, half a page, top / bottom, a line | same |
+| Esc (q) in a file | back to the tree | back to the results |
 | m | the file in the editor program | same, at the hit |
 | Ctrl+Shift+F (Alt+F, /) | search pane | search pane |
-| Ctrl+F | find in the file on screen; again: the search pane, with that text | same |
+| Ctrl+F (/ in a file) | find in the file on screen; again: the search pane, with that text | same |
 | Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
 | Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
 | t | keep the file as a tab | same, in the results |

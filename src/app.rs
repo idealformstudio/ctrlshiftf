@@ -639,10 +639,6 @@ impl App {
             KeyCode::Char('t') if commands => self.keep_tab(),
             KeyCode::Char('m') if commands => return self.external(),
             // On a tab the file is the subject, whatever the tree is on.
-            KeyCode::Right if self.active.is_some() && self.line_cursor.is_none() => self.enter_preview(),
-            KeyCode::Char('l') if commands && self.active.is_some() && self.line_cursor.is_none() => {
-                self.enter_preview()
-            }
             KeyCode::Enter if self.active.is_some() && self.line_cursor.is_none() => {
                 let (path, _) = self.selected()?;
                 return Some(self.edit_at(path, self.preview_scroll, None));
@@ -789,17 +785,25 @@ impl App {
         match k.code {
             KeyCode::Up => self.move_line(-1),
             KeyCode::Down => self.move_line(1),
-            KeyCode::Char('k') if browse => self.move_line(-1),
-            KeyCode::Char('j') if browse => self.move_line(1),
-            // half a page, as in less and ggd
+            // The keys of less, all of them under the left hand too: a
+            // line (j k, e y), half a page (d u), a page (Space f, b w),
+            // the ends (g G, < >).
+            KeyCode::Char('k' | 'y') if browse => self.move_line(-1),
+            KeyCode::Char('j' | 'e') if browse => self.move_line(1),
             KeyCode::Char('d') if browse => self.move_line((page / 2).max(1)),
             KeyCode::Char('u') if browse => self.move_line(-(page / 2).max(1)),
+            KeyCode::Char('b' | 'w') if browse => self.move_line(-page),
+            KeyCode::Char(' ' | 'f') if browse => self.move_line(page),
+            KeyCode::Char('/') if browse => self.start_find(),
+            KeyCode::Char('g' | '<') if browse => self.move_line(-(isize::MAX / 2)),
+            KeyCode::Char('G' | '>') if browse => self.move_line(isize::MAX / 2),
             KeyCode::PageUp => self.move_line(-page),
             KeyCode::PageDown => self.move_line(page),
             KeyCode::Home => self.move_line(-(isize::MAX / 2)),
             KeyCode::End => self.move_line(isize::MAX / 2),
-            KeyCode::Left | KeyCode::Esc => self.leave_file(),
-            KeyCode::Char('h') if browse => self.leave_file(),
+            // Enter came in, Esc goes back out: the arrows stay in the file.
+            KeyCode::Esc => self.leave_file(),
+            KeyCode::Char('q') if browse => self.leave_file(),
             KeyCode::Enter => {
                 let (path, _) = self.selected()?;
                 let pattern = (self.mode == Mode::Search).then(|| self.query.pattern());
@@ -921,14 +925,14 @@ impl App {
         // With the pane hidden, the arrows move through the file instead.
         if !self.sidebar {
             match k.code {
-                KeyCode::Up | KeyCode::Down | KeyCode::Right | KeyCode::Char('k' | 'j' | 'l') => {
+                KeyCode::Up | KeyCode::Down | KeyCode::Char('k' | 'j') => {
                     self.enter_preview();
                     if let Some(a) = self.cursor_key(k) {
                         return a;
                     }
                     return Action::None;
                 }
-                KeyCode::Left | KeyCode::Char('h' | '.' | '/') => return Action::None,
+                KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l' | '.' | '/') => return Action::None,
                 _ => {}
             }
         }
@@ -957,7 +961,7 @@ impl App {
             KeyCode::Right | KeyCode::Char('l') => {
                 let i = self.tree_cursor;
                 match self.tree.entries.get(i) {
-                    Some(e) if !e.dir => self.enter_preview(),
+                    Some(e) if !e.dir => {} // Enter goes into a file
                     Some(e) if e.expanded => self.tree_cursor = (i + 1).min(self.tree.entries.len() - 1),
                     Some(_) => {
                         self.tree.expand(i);
@@ -981,7 +985,7 @@ impl App {
                             self.tree.collapse(i);
                         }
                     }
-                    Some(e) => return self.edit_at(e.path.clone(), self.preview_scroll, None),
+                    Some(_) => self.enter_preview(),
                     None => {}
                 }
             }
@@ -1005,12 +1009,7 @@ impl App {
             return Action::None;
         }
         match k.code {
-            KeyCode::Right => self.enter_preview(),
-            KeyCode::Enter => {
-                if let Some((path, Some(line))) = self.selected() {
-                    return self.edit_at(path, line - 1, Some(self.query.pattern()));
-                }
-            }
+            KeyCode::Enter => self.enter_preview(),
             KeyCode::Esc => {
                 self.leave_search();
                 self.sidebar = true;
@@ -1036,7 +1035,6 @@ impl App {
             _ if self.typing => self.box_key(k, ctrl, alt),
             KeyCode::Char('j') => self.move_hit(1),
             KeyCode::Char('k') => self.move_hit(-1),
-            KeyCode::Char('l') => self.enter_preview(),
             KeyCode::Char('/') => self.show_search(),
             KeyCode::Char('q') => return Action::Quit,
             _ => {}
@@ -1313,8 +1311,11 @@ mod tests {
             app.key(key(KeyCode::Char(c)));
         }
         settle(&mut app);
-        // Enter types in the file at the hit; Esc, then m takes it to micro
+        // Enter goes into the file at the hit, Enter again types there;
+        // Esc, then m takes it to micro
         assert!(matches!(app.key(key(KeyCode::Enter)), Action::None));
+        assert!(!app.editing && app.line_cursor == Some(1));
+        app.key(key(KeyCode::Enter));
         assert!(app.editing && app.line_cursor == Some(1));
         app.key(key(KeyCode::Esc));
         match app.key(key(KeyCode::Char('m'))) {
@@ -1333,7 +1334,7 @@ mod tests {
         std::fs::write(&file, "x = 1\ny = 2\n").unwrap();
         std::fs::write(d.path().join("tabs.mk"), "a:\n\tb\n").unwrap();
         let mut app = App::new(d.path().to_path_buf());
-        app.key(key(KeyCode::Right)); // into a.py
+        app.key(key(KeyCode::Enter)); // into a.py
         app.key(key(KeyCode::Down));
         app.key(key(KeyCode::Enter)); // type on line 2
         assert!(app.editing && app.tabs.len() == 1, "the edited file is a tab");
@@ -1359,6 +1360,7 @@ mod tests {
         assert!(matches!(app.key(ctrl('q')), Action::Quit));
         // a file csf would not write back exactly goes to the editor program
         app.key(key(KeyCode::Down));
+        app.key(key(KeyCode::Enter)); // into the file; Enter again would type
         assert!(matches!(app.key(key(KeyCode::Enter)), Action::Open(_)));
         assert!(app.notice.as_deref().is_some_and(|n| n.contains("tab characters")));
     }
@@ -1383,23 +1385,42 @@ mod tests {
     }
 
     #[test]
-    fn right_picks_a_line_and_enter_opens_there() {
+    fn enter_picks_a_line_and_esc_or_q_goes_back_to_the_tree() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("a.sql"), "1\n2\n3\n4\n").unwrap();
         let mut app = App::new(d.path().to_path_buf());
         app.key(key(KeyCode::Right));
+        assert_eq!(app.line_cursor, None, "the arrows stay in the tree");
+        app.key(key(KeyCode::Enter));
         assert_eq!(app.line_cursor, Some(0));
+        app.key(key(KeyCode::Left));
+        assert_eq!(app.line_cursor, Some(0), "and in the file");
+        app.key(key(KeyCode::Char('q')));
+        assert_eq!(app.line_cursor, None, "q goes back to the tree");
+        app.key(key(KeyCode::Enter));
         app.key(key(KeyCode::Char('d')));
         assert_eq!(app.line_cursor, Some(1), "d goes down half a page");
         app.key(key(KeyCode::Char('u')));
+        // the keys of less: a page, the ends, a line
+        for (c, line) in [(' ', 1), ('w', 0), ('f', 1), ('b', 0), ('e', 1), ('y', 0)] {
+            app.key(key(KeyCode::Char(c)));
+            assert_eq!(app.line_cursor, Some(line), "{c:?}");
+        }
+        app.key(key(KeyCode::Char('G'))); // the end: the screen holds it to the last line
+        assert!(app.line_cursor >= Some(3));
+        app.key(key(KeyCode::Char('g')));
+        assert_eq!(app.line_cursor, Some(0));
+        app.key(key(KeyCode::Char('/')));
+        assert!(app.find.active && app.mode == Mode::Browse, "/ finds in the file, as in less");
+        app.key(key(KeyCode::Esc));
         app.key(key(KeyCode::Down));
         app.key(key(KeyCode::Down));
         match app.key(key(KeyCode::Char('m'))) {
             Action::Open(t) => assert_eq!((t.line, t.pattern), (3, None)),
             _ => panic!("expected Open"),
         }
-        app.key(key(KeyCode::Left));
-        assert_eq!(app.line_cursor, None, "left goes back to the tree");
+        app.key(key(KeyCode::Esc));
+        assert_eq!(app.line_cursor, None, "Esc goes back to the tree");
         app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
         assert_eq!(app.preview_scroll, 1, "shift+down scrolls");
         app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT));
@@ -1505,7 +1526,7 @@ mod tests {
         app.key(key(KeyCode::Down));
         assert_eq!((app.line_cursor, app.tree_cursor), (Some(2), 0));
         assert_eq!(app.position(), Some((3, None)));
-        app.key(key(KeyCode::Left)); // left of the file is the tree, which shows the preview
+        app.key(key(KeyCode::Esc)); // out of the file is the tree, which shows the preview
         assert_eq!((app.active, app.line_cursor), (None, None));
         app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL)); // sideways into the first tab
         assert_eq!(app.active, Some(0));
@@ -1573,19 +1594,19 @@ mod tests {
         std::fs::write(d.path().join("b.py"), "1\n2\n3\n").unwrap();
         let mut app = App::new(d.path().to_path_buf());
         let at = |app: &App| (app.selected().unwrap().0.file_name().unwrap().to_owned(), app.line_cursor);
-        app.key(key(KeyCode::Right));
+        app.key(key(KeyCode::Enter));
         assert!(!app.sidebar, "in a.py: full width");
         app.key(key(KeyCode::Down));
-        app.key(key(KeyCode::Left));
+        app.key(key(KeyCode::Esc));
         assert!(app.sidebar && app.line_cursor.is_none(), "back in the tree, with its pane");
         app.key(key(KeyCode::Down));
-        app.key(key(KeyCode::Right));
+        app.key(key(KeyCode::Enter));
         app.key(ctrl('o'));
         assert_eq!(at(&app), ("a.py".into(), Some(1)), "the file before, on the line it was left at");
         assert!(!app.sidebar);
         app.key(ctrl('o'));
         assert_eq!(at(&app), ("b.py".into(), Some(0)));
-        app.key(key(KeyCode::Left));
+        app.key(key(KeyCode::Esc));
         app.key(key(KeyCode::Up));
         app.key(ctrl('o'));
         assert_eq!(at(&app), ("b.py".into(), Some(0)), "from the tree: the file left last");

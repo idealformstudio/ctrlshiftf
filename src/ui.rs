@@ -450,20 +450,20 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         let hints = if app.editing {
             "typing  Ctrl+S save  Ctrl+F find  Ctrl+O other file  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+W close"
         } else if app.line_cursor.is_some() && app.active.is_some() {
-            "↑↓ move in the file  d u half page  Ctrl+F find  Ctrl+O other file  Enter type here  m micro  ← h to the explorer  Ctrl+←/→ explorer and tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
+            "↑↓ move in the file  Space w page  d u half  g G ends  / Ctrl+F find  Ctrl+O other file  Enter type here  m micro  Esc q back to the tree  Ctrl+←/→ explorer and tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
-            "↑↓ pick line  d u half page  Ctrl+F find  Ctrl+O other file  Enter type here  m micro  ← back to the tree  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
+            "↑↓ pick line  Space w page  d u half  g G ends  / Ctrl+F find  Ctrl+O other file  Enter type here  m micro  Esc q back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {
-            "→ back into the file  Enter type in it  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P go to file"
+            "Enter type in the file  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P go to file"
         } else {
             match (app.mode, app.sidebar) {
             (Mode::Browse, true) if app.filtering => "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab  Tab into the tree  Esc all files",
-            (Mode::Browse, true) if !app.tree_filter.is_empty() => "↑↓ move  → open / into file  ← close  Enter type in it  t keep as tab  Shift+Tab change the filter  Esc all files  Ctrl+Shift+F search  q quit",
-            (Mode::Browse, true) => "↑↓ move  → open / into file  ← close  Shift+Tab filter  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
+            (Mode::Browse, true) if !app.tree_filter.is_empty() => "↑↓ move  →← open, close folder  Enter into file  t keep as tab  Shift+Tab change the filter  Esc all files  Ctrl+Shift+F search  q quit",
+            (Mode::Browse, true) => "↑↓ move  →← open, close folder  Enter into file  Shift+Tab filter  m micro  t keep as tab  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
-            (Mode::Search, true) => "↑↓ jk hits  Tab next file  → l into file  Enter type in it  m micro  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
+            (Mode::Search, true) => "↑↓ jk hits  Tab next file  Enter into file  m micro  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",
-            (Mode::Search, false) => "↑↓ hits  → into file  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
+            (Mode::Search, false) => "↑↓ hits  Enter into file  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Esc tree",
             }
         };
         Line::styled(hints, dim())

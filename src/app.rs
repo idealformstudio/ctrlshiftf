@@ -125,6 +125,9 @@ pub struct App {
     pub sidebar_fixed: bool,
     pub tree_side: Side,
     dragging: bool,
+    /// The last click in the list: when, and on which screen row. A second
+    /// one on the same row soon after is Enter.
+    clicked: Option<(std::time::Instant, u16)>,
     pub tree: Tree,
     pub tree_cursor: usize,
     pub tree_offset: usize,
@@ -216,6 +219,7 @@ impl App {
             sidebar_fixed: false,
             tree_side: Side::from_env(),
             dragging: false,
+            clicked: None,
             tree_cursor: 0,
             tree_offset: 0,
             find: Find::default(),
@@ -1252,6 +1256,9 @@ impl App {
                 self.enter_preview();
                 self.sidebar |= std::mem::take(&mut self.hid_for_file);
             }
+            // Esc drops the filter; with nothing left to step back from,
+            // it is the opening screen again, with its help.
+            KeyCode::Esc if self.tree_filter.is_empty() && !self.changed_only => self.splash = true,
             KeyCode::Esc => self.narrow_tree(String::clear),
             KeyCode::Char('c') => self.toggle_changes(),
             KeyCode::Up | KeyCode::Char('k') => self.tree_cursor = self.tree_cursor.saturating_sub(1),
@@ -1526,6 +1533,14 @@ impl App {
             MouseEventKind::ScrollDown if in_list => self.scroll_list(3),
             MouseEventKind::ScrollUp if in_list => self.scroll_list(-3),
             MouseEventKind::Down(MouseButton::Left) if in_list && m.row >= self.list_top => {
+                // A double click opens: a folder, or the file to read.
+                let again = self.clicked.take().is_some_and(|(when, row)| {
+                    row == m.row && when.elapsed() < std::time::Duration::from_millis(450)
+                });
+                if again && !self.in_field() && self.line_cursor.is_none() && self.active.is_none() {
+                    return self.dispatch(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), None);
+                }
+                self.clicked = Some((std::time::Instant::now(), m.row));
                 let row = (m.row - self.list_top) as usize;
                 match self.mode {
                     Mode::Browse => {
@@ -1864,6 +1879,25 @@ mod tests {
         app.key(key(KeyCode::Delete));
         app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::SHIFT));
         assert!(!d.path().join("src/deep/c.py").exists() && app.tabs.is_empty());
+    }
+
+    #[test]
+    fn a_double_click_opens_a_folder_and_goes_into_a_file() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("m")).unwrap();
+        std::fs::write(d.path().join("m/b.sql"), "x").unwrap();
+        let mut app = App::new(d.path().to_path_buf());
+        (app.list_area, app.list_top) = (Rect::new(0, 0, 20, 10), 1);
+        let click = |app: &mut App, row: u16| {
+            app.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: 3, row, modifiers: KeyModifiers::NONE });
+        };
+        click(&mut app, 1);
+        assert_eq!(app.tree.entries.len(), 1, "one click only selects");
+        click(&mut app, 1);
+        assert_eq!(app.tree.entries.len(), 2, "the second opens the folder");
+        click(&mut app, 2);
+        click(&mut app, 2);
+        assert_eq!(app.line_cursor, Some(0), "and on a file goes into it");
     }
 
     #[test]

@@ -138,8 +138,8 @@ const BANNER: [&str; 17] = [
     "█    ",
 ];
 
-/// The banner with stars about it: the letters solid, a star or a dot here
-/// and there in the air around them. The same every time: where each one
+/// The banner with stars about it: the letters solid, stars and dots thick
+/// over and among them and thinning out to the right. The same every time: where each one
 /// goes comes from its place.
 fn starry_banner() -> Vec<Line<'static>> {
     const WIDTH: usize = 46;
@@ -147,17 +147,20 @@ fn starry_banner() -> Vec<Line<'static>> {
         usize::try_from(row).ok().and_then(|r| BANNER.get(r)).and_then(|l| l.chars().nth(col)) == Some('█')
     };
     let blue = Style::default().fg(Color::Blue);
-    // a row of sky above the letters and one below
-    (-1..=BANNER.len() as isize)
+    // two rows of sky above the letters and one below
+    (-2..=BANNER.len() as isize)
         .map(|row| {
             let mut spans = vec![Span::raw("   ")];
             for col in 0..WIDTH {
-                let chance = (row.unsigned_abs() * 37 + col * 61 + row.unsigned_abs() * col * 13 + 7) % 100;
+                let r = (row + 2) as usize;
+                let chance = (r * 37 + col * 61 + r * col * 13 + r * r * 7 + 11) % 100;
+                // one cell in five at the left, next to none at the far right
+                let often = 20 * (WIDTH - col) / WIDTH;
                 // not right against a letter: the stars stay clear of the strokes
                 let near = (col.saturating_sub(1)..=col + 1).any(|c| solid(row, c));
                 spans.push(if solid(row, col) {
                     Span::styled("█", blue)
-                } else if !near && chance < 8 {
+                } else if !near && chance < often {
                     Span::styled(["*", "·", "·", "✦"][chance % 4], dim())
                 } else {
                     Span::raw(" ")
@@ -180,7 +183,7 @@ fn draw_splash(f: &mut Frame, area: Rect) {
     ];
     let blue = Style::default().fg(Color::Blue);
     let mut lines: Vec<Line> = vec![];
-    if area.height as usize >= BANNER.len() + keys.len() + 7 && area.width >= 52 {
+    if area.height as usize >= BANNER.len() + keys.len() + 8 && area.width >= 52 {
         lines.extend(starry_banner());
         lines.push(Line::raw(""));
     } else {
@@ -256,31 +259,41 @@ fn draw_palette(f: &mut Frame, app: &App) {
 }
 
 /// The whole file as a narrow box at the right while finding: a mark where
-/// the text is found, brighter for the one the cursor is on, and a shade
-/// over the part of the file on screen.
+/// the text is found, a solid one for the match the cursor is on, and a
+/// blue box around the part of the file on screen.
 fn draw_map(f: &mut Frame, body: Rect, len: usize, shown: std::ops::Range<usize>, found: &[usize], at: usize) {
     if body.width < 30 || body.height < 4 {
         return;
     }
-    let area = Rect { x: body.right() - 4, width: 4, ..body };
-    let block = Block::bordered().border_style(Style::default().fg(Color::Blue));
+    let area = Rect { x: body.right() - 6, width: 6, ..body };
+    let block = Block::bordered().border_style(dim());
     let inner = block.inner(area);
     // One row of the box is this many lines; a short file is not stretched.
     let rows = inner.height as usize;
     let per = len.div_ceil(rows).max(1);
+    let on_screen = |row: usize| row * per < shown.end.min(len) && shown.start < (row + 1) * per;
+    let blue = Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD);
+    let yellow = Style::default().fg(Color::Yellow);
     let lines: Vec<Line> = (0..rows)
         .map(|row| {
             let slice = row * per..(row + 1) * per;
             let has = |line: &usize| slice.contains(line);
-            let text = if has(&at) && found.contains(&at) {
-                Span::styled("◀━", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+            let mark = if has(&at) && found.contains(&at) {
+                Span::styled("██", yellow.add_modifier(Modifier::BOLD))
             } else if found.iter().any(has) {
-                Span::styled("━━", Style::default().fg(Color::Yellow))
+                Span::styled("━━", yellow)
             } else {
                 Span::raw("  ")
             };
-            let on_screen = slice.start < shown.end && shown.start < slice.end && slice.start < len;
-            if on_screen { Line::from(text).style(faint_bar()) } else { Line::from(text) }
+            // the sides of the box around what is on screen
+            let (left, right) = match (on_screen(row), row > 0 && on_screen(row - 1), on_screen(row + 1)) {
+                (false, ..) => (" ", " "),
+                (true, false, false) => ("[", "]"),
+                (true, false, true) => ("┏", "┓"),
+                (true, true, false) => ("┗", "┛"),
+                (true, true, true) => ("┃", "┃"),
+            };
+            Line::from(vec![Span::styled(left, blue), mark, Span::styled(right, blue)])
         })
         .collect();
     f.render_widget(Clear, area);

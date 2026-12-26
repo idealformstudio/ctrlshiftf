@@ -138,28 +138,27 @@ const BANNER: [&str; 17] = [
     "█    ",
 ];
 
-/// The banner a little fuzzy, with snow on it: the letters in three shades
-/// of block, white lying on their tops, a flake here and there in the
-/// air. The same every time: where each bit goes comes from its place.
-fn snowy_banner() -> Vec<Line<'static>> {
-    const WIDTH: usize = 34;
+/// The banner with stars about it: the letters solid, a star or a dot here
+/// and there in the air around them. The same every time: where each one
+/// goes comes from its place.
+fn starry_banner() -> Vec<Line<'static>> {
+    const WIDTH: usize = 46;
     let solid = |row: isize, col: usize| {
         usize::try_from(row).ok().and_then(|r| BANNER.get(r)).and_then(|l| l.chars().nth(col)) == Some('█')
     };
     let blue = Style::default().fg(Color::Blue);
-    let snow = Style::default().fg(Color::White);
-    // one row above the letters, for the snow on the first of them
-    (-1..BANNER.len() as isize)
+    // a row of sky above the letters and one below
+    (-1..=BANNER.len() as isize)
         .map(|row| {
             let mut spans = vec![Span::raw("   ")];
             for col in 0..WIDTH {
                 let chance = (row.unsigned_abs() * 37 + col * 61 + row.unsigned_abs() * col * 13 + 7) % 100;
+                // not right against a letter: the stars stay clear of the strokes
+                let near = (col.saturating_sub(1)..=col + 1).any(|c| solid(row, c));
                 spans.push(if solid(row, col) {
-                    Span::styled(if chance < 62 { "█" } else if chance < 88 { "▓" } else { "▒" }, blue)
-                } else if solid(row + 1, col) && chance < 55 {
-                    Span::styled("░", snow)
-                } else if chance < 4 {
-                    Span::styled(if chance < 2 { "·" } else { "*" }, dim())
+                    Span::styled("█", blue)
+                } else if !near && chance < 8 {
+                    Span::styled(["*", "·", "·", "✦"][chance % 4], dim())
                 } else {
                     Span::raw(" ")
                 });
@@ -181,8 +180,8 @@ fn draw_splash(f: &mut Frame, area: Rect) {
     ];
     let blue = Style::default().fg(Color::Blue);
     let mut lines: Vec<Line> = vec![];
-    if area.height as usize >= BANNER.len() + keys.len() + 7 && area.width >= 40 {
-        lines.extend(snowy_banner());
+    if area.height as usize >= BANNER.len() + keys.len() + 7 && area.width >= 52 {
+        lines.extend(starry_banner());
         lines.push(Line::raw(""));
     } else {
         lines.push(Line::styled("   ctrl shift f", blue.add_modifier(Modifier::BOLD)));

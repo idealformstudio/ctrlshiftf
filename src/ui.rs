@@ -138,6 +138,37 @@ const BANNER: [&str; 17] = [
     "█    ",
 ];
 
+/// The banner a little fuzzy, with snow on it: the letters in three shades
+/// of block, white lying on their tops, a flake here and there in the
+/// air. The same every time: where each bit goes comes from its place.
+fn snowy_banner() -> Vec<Line<'static>> {
+    const WIDTH: usize = 34;
+    let solid = |row: isize, col: usize| {
+        usize::try_from(row).ok().and_then(|r| BANNER.get(r)).and_then(|l| l.chars().nth(col)) == Some('█')
+    };
+    let blue = Style::default().fg(Color::Blue);
+    let snow = Style::default().fg(Color::White);
+    // one row above the letters, for the snow on the first of them
+    (-1..BANNER.len() as isize)
+        .map(|row| {
+            let mut spans = vec![Span::raw("   ")];
+            for col in 0..WIDTH {
+                let chance = (row.unsigned_abs() * 37 + col * 61 + row.unsigned_abs() * col * 13 + 7) % 100;
+                spans.push(if solid(row, col) {
+                    Span::styled(if chance < 62 { "█" } else if chance < 88 { "▓" } else { "▒" }, blue)
+                } else if solid(row + 1, col) && chance < 55 {
+                    Span::styled("░", snow)
+                } else if chance < 4 {
+                    Span::styled(if chance < 2 { "·" } else { "*" }, dim())
+                } else {
+                    Span::raw(" ")
+                });
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
 /// The opening screen, before any key: the name in large letters where
 /// there is room, and the keys to start with.
 fn draw_splash(f: &mut Frame, area: Rect) {
@@ -150,13 +181,13 @@ fn draw_splash(f: &mut Frame, area: Rect) {
     ];
     let blue = Style::default().fg(Color::Blue);
     let mut lines: Vec<Line> = vec![];
-    if area.height as usize >= BANNER.len() + keys.len() + 6 && area.width >= 34 {
-        lines.extend(BANNER.iter().map(|row| Line::styled(format!("   {row}"), blue)));
+    if area.height as usize >= BANNER.len() + keys.len() + 7 && area.width >= 40 {
+        lines.extend(snowy_banner());
         lines.push(Line::raw(""));
     } else {
         lines.push(Line::styled("   ctrl shift f", blue.add_modifier(Modifier::BOLD)));
     }
-    lines.push(Line::styled("   by idealformlabs", dim()));
+    lines.push(Line::styled("   by idealformstudio", dim()));
     lines.push(Line::raw(""));
     lines.push(Line::raw(""));
     lines.extend(keys.iter().map(|(key, what)| {

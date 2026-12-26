@@ -116,20 +116,27 @@ fn run(terminal: &mut Term, app: &mut app::App, enhanced: bool) -> Result<()> {
         if !event::poll(wait)? {
             continue;
         }
-        // A turn of the wheel or a held key is many events at once: take
-        // all that are waiting, then draw once.
+        // A turn of the wheel is many events at once: take all that are
+        // waiting, then draw once. Keys are drawn one by one: what a key
+        // means can depend on the frame before it.
         let mut action = app::Action::None;
-        while matches!(action, app::Action::None) {
-            action = match event::read()? {
-                Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),
-                Event::Mouse(m) => app.mouse(m),
+        loop {
+            let wheel = match event::read()? {
+                Event::Key(k) if k.kind != KeyEventKind::Release => {
+                    action = app.key(k);
+                    false
+                }
+                Event::Mouse(m) => {
+                    action = app.mouse(m);
+                    matches!(m.kind, event::MouseEventKind::ScrollUp | event::MouseEventKind::ScrollDown)
+                }
                 Event::Paste(text) => {
                     app.paste(&text);
-                    app::Action::None
+                    false
                 }
-                _ => app::Action::None,
+                _ => false,
             };
-            if !event::poll(Duration::ZERO)? {
+            if !wheel || !matches!(action, app::Action::None) || !event::poll(Duration::ZERO)? {
                 break;
             }
         }

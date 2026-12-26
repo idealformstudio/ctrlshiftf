@@ -18,6 +18,7 @@ The first release.
 - **Changes as they happen**: in a git repository the tree marks modified
   and new files, `c` shows only those, and files written by another
   program are read again.
-- **Files**: Ctrl+N a new file, `r` rename, `D` delete.
+- **Files**: Ctrl+N a new file, named in its tab; `r` rename, Delete.
+- **Commands**: F1 or `?` lists them by name with their keys.
 - Colours from the terminal's own palette; syntax colouring for the
   languages bat knows, and SQL inside strings that open with `--sql`.

@@ -48,8 +48,13 @@ happens: a modified file is yellow with an `M`, a new one green with an
 the changed files, and `c` again shows everything. Files written by
 another program, an agent for one, are read again as they change.
 
-**Files.** Ctrl+N (Alt+N) asks for the name of a new file, beside the
-file on screen or in the folder the tree is on, and opens it to type in;
+**Commands.** F1 or `?` lists every command for where you are, each with
+its key at the end of the row; type a word or two to narrow the list,
+Enter runs the one chosen. `>` in the Ctrl+Shift+P filter opens it too.
+
+**Files.** Ctrl+N (Alt+N) opens a tab for a new file, beside the file on
+screen or in the folder the tree is on: type its name in the tab, and
+Enter makes the file and puts you in it to write;
 folders on the way are made, and a name ending in `/` makes a folder. In
 the tree `r` gives a file or folder a new name and Delete (or
 Shift+Backspace, or `D`), pressed twice, deletes it: to the trash where the desktop has one (`gio trash`, `trash`),
@@ -104,6 +109,7 @@ match is highlighted. Files csf could not write back exactly as they were
 | Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
 | t | keep the file as a tab | same, in the results |
 | Ctrl+N (Alt+N) | a new file | Alt+N |
+| F1 (?) | the commands, with their keys | same |
 | r / Delete twice (Shift+Backspace, D) | rename / delete, in the tree | |
 | c | only the changed files, and back | |
 | Ctrl+→ / Ctrl+← | sideways: the tree or search, then each tab | same, outside typing |

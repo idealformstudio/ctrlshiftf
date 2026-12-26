@@ -11,6 +11,7 @@ use crate::edit::{Editor, Saved};
 use crate::editor::Target;
 use crate::highlight::{Colours, Doc};
 use crate::find::Find;
+use crate::palette::{Palette, Scope};
 use crate::search::{FileHits, Msg, Query, Searcher};
 use crate::tree::Tree;
 
@@ -100,6 +101,8 @@ pub struct App {
     pub editing: bool,
     pending: Option<Pending>,
     pub prompt: Option<(Ask, String)>,
+    /// The command palette, while it is open over everything.
+    pub palette: Option<Palette>,
     /// `B`: who changed each line last, beside the file while reading it;
     /// kept for the file it was asked for.
     pub blame_on: bool,
@@ -197,6 +200,7 @@ impl App {
             editing: false,
             pending: None,
             prompt: None,
+            palette: None,
             blame_on: false,
             blame_note: None,
             blame: None,
@@ -781,6 +785,32 @@ impl App {
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         if self.prompt.is_some() {
             return self.prompt_key(k, ctrl, alt);
+        }
+        // The command palette: F1, ?, or > in the tree's filter. The
+        // command chosen is its key, pressed.
+        if let Some(palette) = self.palette.as_mut() {
+            if k.code == KeyCode::Esc || k.code == KeyCode::F(1) {
+                self.palette = None;
+            } else if let Some(press) = palette.key(k) {
+                self.palette = None;
+                return self.dispatch(press, None);
+            }
+            return Action::None;
+        }
+        let asks = k.code == KeyCode::F(1)
+            || (k.code == KeyCode::Char('?') && !self.editing && !self.in_field() && !self.find.active)
+            || (k.code == KeyCode::Char('>') && self.filtering && self.tree_filter.is_empty());
+        if asks {
+            self.filtering = false;
+            let scope = if self.in_tree() {
+                Scope::Tree
+            } else if self.line_cursor.is_some() && !self.editing {
+                Scope::File
+            } else {
+                Scope::Any
+            };
+            self.palette = Some(Palette::new(scope));
+            return Action::None;
         }
         // Ctrl+N, a new file: Alt+N anywhere, Ctrl+N outside the search
         // (where it is the next hit).

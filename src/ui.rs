@@ -27,6 +27,7 @@ fn selected() -> Style {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     draw_panes(f, app);
+    draw_palette(f, app);
 }
 
 fn draw_panes(f: &mut Frame, app: &mut App) {
@@ -114,6 +115,52 @@ fn draw_blame(f: &mut Frame, app: &mut App, body: Rect, path: &std::path::Path, 
         let ago = if line.age() == "today" { line.age() } else { format!("{} ago", line.age()) };
         app.blame_note = Some(format!("{} {}, {ago}: {}", line.commit, line.author, line.summary));
     }
+}
+
+/// The command palette: a box at the top centre, over everything. A
+/// command's key is at the end of its row.
+fn draw_palette(f: &mut Frame, app: &App) {
+    let Some(palette) = &app.palette else { return };
+    let screen = f.area();
+    let shown = palette.shown();
+    let width = screen.width.saturating_sub(4).min(60);
+    let height = (shown.len() as u16 + 3).min(screen.height.saturating_sub(2));
+    if width < 24 || height < 4 {
+        return;
+    }
+    let area = Rect { x: screen.x + (screen.width - width) / 2, y: screen.y, width, height };
+    let blue = Style::default().fg(Color::Blue);
+    let block = Block::bordered().border_style(blue).title(" commands ");
+    let inner = block.inner(area);
+    f.render_widget(Clear, area);
+    f.render_widget(block, area);
+    let [input, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled("> ", blue.add_modifier(Modifier::BOLD)),
+            Span::styled(palette.text.clone(), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled("▏", blue),
+        ])),
+        input,
+    );
+    let h = list.height as usize;
+    let first = (palette.cursor + 1).saturating_sub(h);
+    let room = list.width as usize;
+    let lines: Vec<Line> = shown
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(h)
+        .map(|(i, c)| {
+            let gap = room.saturating_sub(c.name.chars().count() + c.key.chars().count() + 2);
+            let line = Line::from(vec![
+                Span::raw(format!(" {}{}", c.name, " ".repeat(gap))),
+                Span::styled(format!("{} ", c.key), dim()),
+            ]);
+            if i == palette.cursor { line.style(selected()) } else { line }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), list);
 }
 
 /// The whole file as a narrow box at the right while finding: a mark where
@@ -361,18 +408,31 @@ fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect, shown: &str) {
         let name = tab.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // a dot for text not saved yet
         let unsaved = if tab.dirty() { "● " } else { "" };
-        let style =
-            if app.active == Some(i) { selected().add_modifier(Modifier::BOLD) } else { Style::default() };
+        let on = app.active == Some(i) && app.prompt.is_none();
+        let style = if on { selected().add_modifier(Modifier::BOLD) } else { Style::default() };
         let label = Span::styled(format!(" {} {unsaved}{name} ", i + 1), style);
         app.tab_spots.push(x..x + label.width() as u16);
         x += label.width() as u16;
         spans.push(label);
     }
+    // The tab of a new file, its name being typed in it.
+    let mut naming = None;
+    if let Some((crate::app::Ask::New(dir), text)) = &app.prompt {
+        if !spans.is_empty() {
+            spans.push(Span::styled("│", dim()));
+        }
+        spans.push(Span::styled(format!(" {} {text}", app.tabs.len() + 1), selected().add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled("▏", Style::default().fg(Color::Blue)));
+        let place = if *dir == app.root { String::new() } else { format!(" in {}/", app.rel(dir)) };
+        naming = Some(format!("new file{place}"));
+    }
     let tabs = Line::from(spans);
     let [left, right] =
         Layout::horizontal([Constraint::Length(tabs.width() as u16 + 2), Constraint::Min(0)]).areas(area);
     f.render_widget(Paragraph::new(tabs), left);
-    let path = if app.active.is_some() {
+    let path = if let Some(naming) = naming {
+        Span::styled(naming, Style::default().add_modifier(Modifier::ITALIC))
+    } else if app.active.is_some() {
         Span::styled(shown.to_string(), Style::default().add_modifier(Modifier::BOLD))
     } else {
         Span::styled(format!("browsing {shown}"), Style::default().add_modifier(Modifier::ITALIC))
@@ -388,6 +448,12 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     app.preview_height = body.height as usize;
     app.preview_top = body.y;
     app.sync_preview();
+    // A new file being named: its tab is there already, over an empty file.
+    if matches!(app.prompt, Some((crate::app::Ask::New(_), _))) {
+        draw_tabs(f, app, head, "");
+        f.render_widget(Clear, body);
+        return;
+    }
     let Some((path, focus)) = app.selected() else { return };
     let line = app.line_cursor.map(|c| c + 1).or(focus);
     if app.tabs.is_empty() {
@@ -540,15 +606,17 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         let blue = Style::default().fg(Color::Blue);
         let label = match ask {
             crate::app::Ask::Rename(_) => "new name ".to_string(),
-            crate::app::Ask::New(dir) if *dir == app.root => "new file ".to_string(),
-            crate::app::Ask::New(dir) => format!("new file in {}/ ", app.rel(dir)),
+            crate::app::Ask::New(_) => String::new(),
         };
-        let folder = if matches!(ask, crate::app::Ask::New(_)) { "  a name ending in / is a folder" } else { "" };
+        if matches!(ask, crate::app::Ask::New(_)) {
+            let hint = "type the file's name in its tab  Enter create and write  Esc cancel  a name ending in / is a folder";
+            return f.render_widget(Paragraph::new(Line::styled(hint, dim())), area);
+        }
         Line::from(vec![
             Span::styled(label, blue.add_modifier(Modifier::BOLD)),
             Span::styled(text.clone(), Style::default().add_modifier(Modifier::BOLD)),
             Span::styled("▏", blue),
-            Span::styled(format!("  Enter done  Esc cancel{folder}"), dim()),
+            Span::styled("  Enter done  Esc cancel", dim()),
         ])
     } else if let Some(m) = &app.message {
         Line::styled(m.clone(), Style::default().fg(Color::Red))
@@ -573,16 +641,16 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         let hints = if app.editing {
             "typing  Ctrl+S save  Ctrl+F find  Ctrl+O other file  Ctrl+Z undo  Ctrl+Y redo  Shift+arrows select  Ctrl+C/X/V copy cut paste  Ctrl+A all  Esc stop typing  Ctrl+W close"
         } else if app.line_cursor.is_some() && app.active.is_some() {
-            "↑↓ move in the file  Space w page  d u half  g G ends  / Ctrl+F find  B blame  Ctrl+O other file  Enter type here  m micro  Esc q ⌫ back to the tree  [ ] or Alt+1… tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
+            "↑↓ move in the file  Space w page  d u half  g G ends  / Ctrl+F find  ? commands  B blame  Ctrl+O other file  Enter type here  m micro  Esc q ⌫ back to the tree  [ ] or Alt+1… tabs  Shift+↑↓ scroll  Ctrl+W close  Ctrl+Shift+F search"
         } else if app.line_cursor.is_some() {
-            "↑↓ pick line  Space w page  d u half  g G ends  / Ctrl+F find  B blame  Ctrl+O other file  Enter type here  m micro  Esc q ⌫ Tab back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
+            "↑↓ pick line  Space w page  d u half  g G ends  / Ctrl+F find  ? commands  B blame  Ctrl+O other file  Enter type here  m micro  Esc q ⌫ Tab back  Shift+↑↓ scroll  t keep as tab  click a line to pick it"
         } else if app.active.is_some() {
             "Enter type in the file  m micro  ↑↓ browse  Ctrl+PgUp/PgDn tabs  Ctrl+W close tab  Ctrl+Shift+P go to file"
         } else {
             match (app.mode, app.sidebar) {
             (Mode::Browse, true) if app.filtering => "words of the path, *.py, !not  ↑↓ choose  Enter open in a tab  Tab into the tree  Esc all files  Ctrl+F again: search in files",
             (Mode::Browse, true) if !app.tree_filter.is_empty() => "↑↓ move  →← open, close folder  Enter into file  t keep as tab  / change the filter  Esc all files  Ctrl+Shift+F search  q quit",
-            (Mode::Browse, true) => "↑↓ move  →← open, close folder  Enter into file  Tab into file, box stays  / Ctrl+F filter  t keep as tab  [ ] tabs  c changed only  Ctrl+N new  r rename  Del delete  m micro  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
+            (Mode::Browse, true) => "↑↓ move  →← open, close folder  Enter into file  Tab into file, box stays  / Ctrl+F filter  t keep as tab  [ ] tabs  c changed only  F1 ? commands  Ctrl+N new  r rename  Del delete  m micro  Shift+↑↓ scroll  Alt+←→ width  Ctrl+Shift+F search  Ctrl+Shift+P file  Ctrl+Shift+B pane  Ctrl+Shift+G ggd  Ctrl+Shift+T shell  q quit",
             (Mode::Search, true) if app.typing => "type to search  Tab: files field, then down the results  Alt+C case  Alt+W word  Alt+R regex  Esc tree",
             (Mode::Search, true) => "↑↓ jk hits  Tab next file  Enter into file  m micro  t keep as tab  Shift+↑↓ scroll  Shift+Tab or Ctrl+Shift+F back to the box  Esc tree",
             (Mode::Browse, false) => "↑↓ scroll  Enter type in it  m micro  Ctrl+Shift+B show pane  Ctrl+Shift+E tree  Ctrl+Shift+F search  q quit",

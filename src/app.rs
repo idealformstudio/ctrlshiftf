@@ -62,7 +62,7 @@ enum Pending {
 }
 
 /// Where the box of the tree, and of the search, floats over the file:
-/// `CSF_TREE=right`, `left` or `bottom`. Right unless told otherwise: lines of code seldom reach there.
+/// `CSF_SIDE=right`, `left` or `bottom`. Right unless told otherwise: lines of code seldom reach there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
     Right,
@@ -72,7 +72,7 @@ pub enum Side {
 
 impl Side {
     fn from_env() -> Side {
-        match std::env::var("CSF_TREE").as_deref() {
+        match std::env::var("CSF_SIDE").as_deref() {
             Ok("left") => Side::Left,
             Ok("bottom") => Side::Bottom,
             _ => Side::Right,
@@ -151,6 +151,9 @@ pub struct App {
     pub preview_top: u16,
     pub main_area: Rect,
     pub divider_x: Option<u16>,
+    /// The row of the tabs and each tab's columns, for the mouse.
+    pub tab_row: u16,
+    pub tab_spots: Vec<std::ops::Range<u16>>,
 
     /// Where the file's text starts on screen, for the mouse (set by the UI).
     pub text_x: u16,
@@ -210,6 +213,8 @@ impl App {
             preview_top: 0,
             main_area: Rect::default(),
             divider_x: None,
+            tab_row: 0,
+            tab_spots: vec![],
             message: None,
         }
     }
@@ -611,8 +616,10 @@ impl App {
         // letters are commands unless a field is being typed into
         let commands = !ctrl && !alt && !self.in_field();
         match k.code {
-            KeyCode::PageDown if ctrl => self.cycle_tab(1),
-            KeyCode::PageUp if ctrl => self.cycle_tab(-1),
+            // Ctrl+Tab where the terminal passes it on; Ctrl+PageDown is
+            // what it can be told to send otherwise.
+            KeyCode::PageDown | KeyCode::Tab if ctrl => self.cycle_tab(1),
+            KeyCode::PageUp | KeyCode::BackTab if ctrl => self.cycle_tab(-1),
             // Sideways as on screen: the tree or search, then the tabs.
             KeyCode::Left if ctrl => self.switch_tab(self.active.and_then(|i| i.checked_sub(1))),
             KeyCode::Right if ctrl => {
@@ -1196,6 +1203,11 @@ impl App {
                 self.sidebar_pct = ((x * 100 / w) as u16).clamp(15, 70);
             }
             MouseEventKind::Up(MouseButton::Left) if self.dragging => self.dragging = false,
+            MouseEventKind::Down(MouseButton::Left) if m.row == self.tab_row && !self.tabs.is_empty() => {
+                if let Some(i) = self.tab_spots.iter().position(|spot| spot.contains(&m.column)) {
+                    self.switch_tab(Some(i));
+                }
+            }
             MouseEventKind::Down(MouseButton::Left) if in_preview && m.row >= self.preview_top => {
                 let line = self.preview_scroll + (m.row - self.preview_top) as usize;
                 if self.editing {
@@ -1540,9 +1552,9 @@ mod tests {
         assert_eq!(app.tabs.len(), 2);
         app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
         assert_eq!((shown(&app).as_str(), app.line_cursor), ("a.sql", Some(2)), "a tab remembers its place");
-        app.key(ctrl_page(KeyCode::PageDown));
+        app.key(ctrl_page(KeyCode::Tab));
         assert_eq!(shown(&app), "b.sql");
-        app.key(ctrl_page(KeyCode::PageDown));
+        app.key(ctrl_page(KeyCode::Tab));
         assert_eq!(app.active, None, "round to the preview");
         app.key(ctrl_page(KeyCode::PageUp));
         assert_eq!(app.active, Some(1));

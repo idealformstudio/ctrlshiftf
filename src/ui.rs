@@ -43,7 +43,7 @@ fn draw_panes(f: &mut Frame, app: &mut App) {
     let share = |pct: u16| (main.width as u32 * pct as u32 / 100) as u16;
     // The tree, or the search, floats over the file, which keeps the full
     // width and does not move: on the right, where lines seldom reach, or
-    // where CSF_TREE says. At a side the tree's box fits its names, within
+    // where CSF_SIDE says. At a side the tree's box fits its names, within
     // limits, unless its width was set by hand; along the bottom the box
     // is as wide as the file. The row with the file's path, or the tabs,
     // stays in sight.
@@ -258,22 +258,28 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
 
 /// The preview first (italic: it follows the tree and the search), then the
 /// kept files in the order Alt+1, Alt+2… reach them, then the keys for all of it.
-fn draw_tabs(f: &mut Frame, app: &App, area: Rect, shown: &str) {
+fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect, shown: &str) {
     // The tabs keep their places and their widths, whichever is on screen:
     // a number (Alt+1…) and the file's name. The path of the file on
     // screen is at the other end of the row, in italics while it is only
     // browsed and not a tab.
     let mut spans = vec![];
+    (app.tab_row, app.tab_spots) = (area.y, vec![]);
+    let mut x = area.x;
     for (i, tab) in app.tabs.iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled("│", dim()));
+            x += 1;
         }
         let name = tab.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // a dot for text not saved yet
         let unsaved = if tab.dirty() { "● " } else { "" };
         let style =
             if app.active == Some(i) { selected().add_modifier(Modifier::BOLD) } else { Style::default() };
-        spans.push(Span::styled(format!(" {} {unsaved}{name} ", i + 1), style));
+        let label = Span::styled(format!(" {} {unsaved}{name} ", i + 1), style);
+        app.tab_spots.push(x..x + label.width() as u16);
+        x += label.width() as u16;
+        spans.push(label);
     }
     let tabs = Line::from(spans);
     let [left, right] =

@@ -75,7 +75,7 @@ match is highlighted. Files csf could not write back exactly as they were
 | Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
 | t | keep the file as a tab | same, in the results |
 | Ctrl+→ / Ctrl+← | sideways: the tree or search, then each tab | same, outside typing |
-| Ctrl+PgDn / Ctrl+PgUp, Alt+1…9 | next / previous tab, tab by number | same |
+| Ctrl+Tab / Ctrl+Shift+Tab (Ctrl+PgDn / Ctrl+PgUp), Alt+1…9, a click | next / previous tab, tab by number | same |
 | Ctrl+W | close the tab | same, outside the search box |
 | Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |
 | Ctrl+Shift+G (Alt+G) | [ggd](https://github.com/idealformstudio/gitgraphd) on this folder | same |
@@ -116,6 +116,8 @@ bindings = [
   { key = "B", mods = "Control|Shift", chars = "\u001bb" },  # Alt+B
   { key = "G", mods = "Control|Shift", chars = "\u001bg" },  # Alt+G
   { key = "P", mods = "Control|Shift", chars = "\u001bp" },  # Alt+P
+  { key = "Tab", mods = "Control", chars = "\u001b[6;5~" },        # Ctrl+PageDown
+  { key = "Tab", mods = "Control|Shift", chars = "\u001b[5;5~" },  # Ctrl+PageUp
   { key = "T", mods = "Control|Shift", chars = "\u001bt" },  # Alt+T
 ]
 ```
@@ -128,7 +130,7 @@ With the pane hidden, the arrows scroll the file (browse) or walk the hits
 csf has no theme of its own: code is coloured with the terminal's 16
 colours (blue keywords, green strings, grey comments, cyan functions), so
 it looks like your terminal and follows it from day to night.
-`CSF_TREE=left`, `right` or `bottom` says where the box of the tree, and of
+`CSF_SIDE=left`, `right` or `bottom` says where the box of the tree, and of
 the search, floats over the file; it is on the right unless told otherwise.
 
 `CSF_THEME=light` or `dark` only decides the shade of the highlighted line

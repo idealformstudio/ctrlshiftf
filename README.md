@@ -14,18 +14,31 @@ csf ~/dev/repo   # another folder
 csf -s orders    # straight into a search
 ```
 
-**Browse.** The folder as a tree on the left, folders first, .gitignore
-respected. The selected file on the right, coloured.
+**File first.** The file has the whole width and never moves. The tree and
+the search are boxes that float over its right side, where lines of code
+seldom reach, and they step aside when you go into a file: Enter goes in,
+Esc (or `q`) comes back out. `CSF_SIDE=left` or `bottom` puts the boxes
+somewhere else.
 
-**Search.** Ctrl+Shift+F (or Alt+F, see below) turns the left pane into a
-search box. Results come in as you type, grouped by file, every match
-highlighted in the list and in the preview. Esc goes back to the tree with
-that file selected.
+**Browse.** Ctrl+Shift+E (Alt+E) is the tree: folders first, .gitignore
+respected, a folder that holds only one folder on the same row as it
+(`src/main/python`). The file under the cursor shows behind the box.
 
-**Go to file.** Ctrl+Shift+P drops a box from the top: type a few words of
-the path in any order (`sales py`, or `*.sql !test`, read like the search's
-files field), the highlighted file shows in the preview, Enter selects it
-and the tree opens down to it.
+**Search.** Ctrl+Shift+F (or Alt+F, see below) is the search box. Results
+come in as you type, grouped by file, every match highlighted in the list
+and in the file. Esc goes back to the tree with that file selected.
+
+**Go to file.** Ctrl+Shift+P opens the tree with the cursor in its filter:
+type a few words of the path in any order (`sales py`, or `*.sql !test`,
+read like the search's files field) and the tree narrows to the files
+that match, their folders open. ↑ ↓ choose, Enter opens the file as a tab.
+Shift+Tab from the tree reaches the same filter.
+
+**Reading.** In a file the keys are those of less: Space and `w` a page
+down and up, `d` and `u` half a page, `g` and `G` the ends. Ctrl+F or `/`
+finds in the file, with a map at the right edge of where it is found. `B`
+shows git blame beside the file. Ctrl+O goes back to the file you were in
+before, and again to return.
 
 **Changes.** In a git repository the tree shows what has changed as it
 happens: a modified file is yellow with an `M`, a new one green with an
@@ -40,8 +53,8 @@ the tree `r` gives a file or folder a new name and `D`, pressed twice,
 deletes it: to the trash where the desktop has one (`gio trash`, `trash`),
 else for good.
 
-**Tabs.** The file pane normally previews whatever the tree or the search
-is on. `t` keeps that file open as a tab, and the file picker always opens
+**Tabs.** The file view normally previews whatever the tree or the search
+is on. `t` keeps that file open as a tab, and Ctrl+Shift+P always opens
 one. Ctrl+PageDown and Ctrl+PageUp go round the tabs, Alt+1 to Alt+9 jump
 to one, Ctrl+W closes it. A tab has the keyboard: ↑ ↓ move in its file,
 which remembers where you were. Esc (or `q`) hands the keyboard back to the tree or
@@ -83,9 +96,9 @@ match is highlighted. Files csf could not write back exactly as they were
 | B in a file | git blame beside the file: commit, age and author for each line | same |
 | Esc (q) in a file | back to the tree | back to the results |
 | m | the file in the editor program | same, at the hit |
-| Ctrl+Shift+F (Alt+F, /) | search pane | search pane |
-| Ctrl+F (/ in a file) | find in the file on screen; again: the search pane, with that text | same |
-| Ctrl+Shift+E (Alt+E) | tree pane | tree pane |
+| Ctrl+Shift+F (Alt+F, /) | search box | search box |
+| Ctrl+F (/ in a file) | find in the file on screen; again: the search box, with that text | same |
+| Ctrl+Shift+E (Alt+E) | tree box | tree box |
 | Ctrl+Shift+P (Alt+P, Ctrl+P) | go to file | go to file (Alt+P) |
 | t | keep the file as a tab | same, in the results |
 | Ctrl+N (Alt+N) | a new file | Alt+N |
@@ -94,7 +107,7 @@ match is highlighted. Files csf could not write back exactly as they were
 | Ctrl+→ / Ctrl+← | sideways: the tree or search, then each tab | same, outside typing |
 | Ctrl+Tab / Ctrl+Shift+Tab (Ctrl+PgDn / Ctrl+PgUp), Alt+1…9, a click | next / previous tab, tab by number | same |
 | Ctrl+W | close the tab | same, outside the search box |
-| Ctrl+Shift+B (Alt+B) | hide or show the side pane | hide or show the side pane |
+| Ctrl+Shift+B (Alt+B) | hide or show the box | hide or show the box |
 | Ctrl+Shift+G (Alt+G) | [ggd](https://github.com/idealformstudio/gitgraphd) on this folder | same |
 | Ctrl+Shift+T (Alt+T, Ctrl+T) | a shell in this folder; `exit` returns to csf as you left it | same |
 | Alt+C, Alt+W, Alt+R | | match case, whole word, regex |
@@ -123,7 +136,7 @@ Terminals send Ctrl+Shift+letter the same as Ctrl+letter (the old control
 codes have no room for Shift), and tmux keeps Ctrl+B for itself. So csf
 also takes Alt+F, Alt+E, Alt+B, Alt+G and Alt+P, and the terminal can send those for the
 Ctrl+Shift keys. Without that, Ctrl+Shift+F arrives as Ctrl+F, which finds
-in the file on screen: press it twice for the search pane. In Alacritty:
+in the file on screen: press it twice for the search box. In Alacritty:
 
 ```toml
 [keyboard]
@@ -139,7 +152,7 @@ bindings = [
 ]
 ```
 
-With the pane hidden, the arrows scroll the file (browse) or walk the hits
+With the box hidden, the arrows scroll the file (browse) or walk the hits
 (search).
 
 ### Colours

@@ -15,6 +15,18 @@ use syntect::highlighting::{
 };
 use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
 
+/// Where colouring has got to: the file's own language, and SQL while
+/// inside a string that says it is SQL.
+type State = (ParseState, HighlightState, Option<(ParseState, HighlightState)>);
+
+/// A string over several lines that opens with `--sql` (`f"""--sql`) is
+/// SQL down to its closing quotes: the quotes it opened with, if so.
+fn opens_sql(line: &str) -> Option<&'static str> {
+    ["\"\"\"", "'''"].into_iter().find(|q| {
+        line.rfind(q).is_some_and(|i| line[i + 3..].trim().eq_ignore_ascii_case("--sql"))
+    })
+}
+
 /// Larger files are not shown, longer ones are shown without colour.
 const MAX_BYTES: u64 = 5 << 20;
 const MAX_COLOURED_LINES: usize = 50_000;
@@ -65,7 +77,8 @@ impl Colours {
             .collect();
         let settings = ThemeSettings { foreground: Some(DEFAULT), ..Default::default() };
         Colours {
-            syntaxes: SyntaxSet::load_defaults_newlines(),
+            // syntect's own set, and bat's: TOML, Dockerfile, TypeScript…
+            syntaxes: two_face::syntax::extra_newlines(),
             theme: Theme { scopes, settings, ..Default::default() },
         }
     }
@@ -76,9 +89,9 @@ pub struct Doc {
     pub lines: Vec<String>,
     /// Coloured pieces of the first `styled.len()` lines.
     styled: Vec<Vec<(Style, String)>>,
-    state: Option<(ParseState, HighlightState)>,
+    state: Option<State>,
     /// `checkpoints[k]` is the state before line `k * STRIDE`.
-    checkpoints: Vec<(ParseState, HighlightState)>,
+    checkpoints: Vec<State>,
     /// Shown instead of the text: binary, too large, unreadable.
     pub note: Option<String>,
 }
@@ -111,7 +124,7 @@ impl Doc {
             .or_else(|| lines.first().and_then(|l| ss.find_syntax_by_first_line(l)));
         let state = syntax.filter(|_| lines.len() <= MAX_COLOURED_LINES).map(|s| {
             let hl = Highlighter::new(&colours.theme);
-            (ParseState::new(s), HighlightState::new(&hl, ScopeStack::new()))
+            (ParseState::new(s), HighlightState::new(&hl, ScopeStack::new()), None)
         });
         Doc { lines, styled: vec![], state, checkpoints: vec![], note: None }
     }
@@ -119,23 +132,42 @@ impl Doc {
     /// Colour lines up to (not including) `upto`.
     pub fn colour_upto(&mut self, upto: usize, colours: &Colours) {
         let upto = upto.min(self.lines.len());
-        let Some((parse, hstate)) = self.state.as_mut() else { return };
+        let Some((parse, hstate, sql)) = self.state.as_mut() else { return };
         let hl = Highlighter::new(&colours.theme);
+        let mut closes = None; // the quotes that end the SQL, once it is open
         while self.styled.len() < upto {
             let at = self.styled.len();
             if at % STRIDE == 0 && self.checkpoints.len() == at / STRIDE {
-                self.checkpoints.push((parse.clone(), hstate.clone()));
+                self.checkpoints.push((parse.clone(), hstate.clone(), sql.clone()));
             }
             let line = format!("{}\n", self.lines[at]);
+            // The file's language reads every line, to know where it is.
             let Ok(ops) = parse.parse_line(&line, &colours.syntaxes) else {
                 self.state = None;
                 return;
             };
-            let pieces = HighlightIterator::new(hstate, &ops, &line, &hl)
+            let own: Vec<_> = HighlightIterator::new(hstate, &ops, &line, &hl).collect();
+            if sql.is_some() && closes.is_none() {
+                closes = self.lines[..at].iter().rev().find_map(|l| opens_sql(l));
+            }
+            if closes.is_some_and(|q| line.contains(q)) {
+                (*sql, closes) = (None, None);
+            }
+            let as_sql = sql.as_mut().and_then(|(parse, hstate)| {
+                let ops = parse.parse_line(&line, &colours.syntaxes).ok()?;
+                Some(HighlightIterator::new(hstate, &ops, &line, &hl).collect::<Vec<_>>())
+            });
+            let pieces = as_sql
+                .unwrap_or(own)
+                .into_iter()
                 .map(|(s, t)| (to_style(s.foreground, s.font_style), t.trim_end_matches('\n').to_string()))
                 .filter(|(_, t)| !t.is_empty())
                 .collect();
             self.styled.push(pieces);
+            if let (Some(q), Some(s)) = (opens_sql(&line), colours.syntaxes.find_syntax_by_extension("sql")) {
+                *sql = Some((ParseState::new(s), HighlightState::new(&hl, ScopeStack::new())));
+                closes = Some(q);
+            }
         }
     }
 
@@ -249,6 +281,27 @@ mod tests {
             got,
             [("sele".into(), false), ("ct ".into(), true), ("or".into(), true), ("ders".into(), false)]
         );
+    }
+
+    #[test]
+    fn a_string_that_says_sql_is_coloured_as_sql_and_toml_has_colour() {
+        let d = tempfile::tempdir().unwrap();
+        let c = Colours::new();
+        let keyword = Style::default().fg(Color::Indexed(4));
+        let has = |doc: &Doc, i: usize, word: &str| doc.pieces(i).iter().any(|&(s, t)| s == keyword && t.trim() == word);
+        let py = d.path().join("q.py");
+        std::fs::write(&py, "q = f\"\"\"--sql\nselect id from {table}\n\"\"\"\nx = \"\"\"\nselect\n\"\"\"\nreturn q\n").unwrap();
+        let mut doc = Doc::load(&py, &c);
+        doc.colour_upto(2, &c);
+        doc.colour_upto(7, &c); // picked up again mid-string
+        assert!(has(&doc, 1, "select") && has(&doc, 1, "from"), "SQL keywords inside the string");
+        assert!(!has(&doc, 4, "select"), "a plain string stays a string");
+        assert!(has(&doc, 6, "return"), "Python again after the closing quotes");
+        let toml = d.path().join("x.toml");
+        std::fs::write(&toml, "[package]\nname = \"csf\"\n").unwrap();
+        let mut doc = Doc::load(&toml, &c);
+        doc.colour_upto(2, &c);
+        assert!(doc.pieces(1).len() > 1, "TOML coloured in pieces");
     }
 
     #[test]

@@ -6,6 +6,12 @@ way VS Code's Ctrl+Shift+F does, and open your editor exactly at the hit.
 Sibling of [ggd](https://github.com/idealformstudio/gitgraphd): one small binary,
 no plugins, no language servers.
 
+![csf: the tree, into a file, find in it, then search in all files](docs/csf.gif)
+
+| The tree over a file | Search in all files |
+| --- | --- |
+| ![The tree floating over a file](docs/tree.png) | ![Search hits listed beside the file](docs/search.png) |
+
 ## Use
 
 ```sh
